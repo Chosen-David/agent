@@ -102,16 +102,19 @@ class TrainingHost:
             raise RuntimeError('source already claimed; reconcile original turn')
         schema=dict(type='object',properties={k:{'type':'string'} for k in ('action','next_task','reason')},
                     required=['action','next_task','reason'],additionalProperties=False)
+        schema['properties']['action']['enum'] = ['retire', 'continue']
         known_usage=None
         sent=False
         try:
             with closing(AppServer(self.profile['command'],ROOT,self.profile['timeout_seconds'])) as server:
                 packet = compile_packet(self.graph.snapshot(), focus=[node], role='primary')
-                prompt=('You are the logical primary at a running training handoff. All immediate work on this '
-                        'specific endpoint is complete. The existing external owner will continue training and '
-                        'the independent critic will evaluate the terminal result. Choose action retire or continue '
-                        'for this physical session only. Both choices preserve the mission. Describe the next '
-                        'CPU-only task after receipt. Do not request a duplicate launch.\n'+json.dumps(packet, ensure_ascii=False, separators=(',', ':')))
+                prompt=('You are assessing a possible handoff for the focused external training attempt. '
+                        'The original producer owns this job. Inspect the mission constraints, open questions '
+                        'and evidence. Choose continue if there is useful immediate work in scope, and describe '
+                        'that work. Choose retire only if progress on this endpoint requires external evidence; '
+                        'in that case identify the next CPU-only decision and the evidence it needs. '
+                        'Preserve open work and do not launch another job.\n'
+                        +json.dumps(packet, ensure_ascii=False, separators=(',', ':')))
                 sent=True
                 identity,answer,receipt=server.run(c['model'],prompt,schema,ROOT,
                     start_fence=start_fence(self.admission.store,*self.scope,bound_revision=revision))
@@ -233,6 +236,12 @@ class TrainingHost:
         while time.time()<deadline:
             status=dict(service=process_identity(os.getpid()),at=time.time(),state='waiting-for-source')
             intent = self.registered_intent()
+            if not intent:
+                error_path = self.folder/'source-error.json'
+                if error_path.exists():
+                    status.update(state='source-reconciliation-required', error=read(error_path))
+                    atomic_json(self.folder/'service.json', status)
+                    return
             if intent:
                 self.outbox.arm(intent,self.c['supervisor'])
                 state=self.outbox.advance(intent,self)

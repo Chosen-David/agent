@@ -37,3 +37,17 @@ class SourceRecovery(unittest.TestCase):
                 self.assertEqual(intent, host.registered_intent())
             self.assertIsNone(host.outbox.retirement_receipt('s', intent))
             self.assertEqual(host.outbox.advance(intent, None), 'prepared')
+
+    def test_service_surfaces_source_failure_without_spinning_or_dispatch(self):
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.c = dict(deadline_epoch=time.time()+10)
+            error = dict(error='RuntimeError', detail='source declined physical retirement')
+            (host.folder/'source-error.json').write_text(json.dumps(error))
+            with patch('scripts.supervise_training_continuation.time.sleep', side_effect=AssertionError):
+                host.serve()
+            status = json.loads((host.folder/'service.json').read_text())
+            self.assertEqual(status['state'], 'source-reconciliation-required')
+            self.assertEqual(status['error'], error)
