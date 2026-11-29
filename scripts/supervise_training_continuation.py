@@ -277,7 +277,12 @@ class TrainingHost:
         if lookup_only:
             response = self.consumer.lookup_opinion_consumption(key,spec)
             if response is None:
-                return 'waiting-for-original-receipt'
+                state = self.consumer.missing_receipt_state(key)
+                if state != 'receipt-present':
+                    return state
+                response = self.consumer.lookup_opinion_consumption(key,spec)
+                if response is None:
+                    raise SuccessorReconciliationError('settled successor receipt disappeared')
         else:
             response = self.consumer.ensure_opinion_consumption(key,spec,opinion)
         if response is None:

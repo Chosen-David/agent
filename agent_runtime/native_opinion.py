@@ -53,6 +53,24 @@ class NativeOpinionConsumer:
                 intent TEXT PRIMARY KEY, project TEXT NOT NULL, mission TEXT NOT NULL,
                 packet_sha256 TEXT NOT NULL, response TEXT NOT NULL, native TEXT NOT NULL)""")
 
+    def missing_receipt_state(self, key):
+        """Inspect the original scoped claim without admitting or modifying a worker."""
+        with self.admission.store.transaction() as db:
+            claim = db.execute("""SELECT released, outcome, used FROM agent_claims
+                WHERE identity=? AND project=? AND mission=?""",
+                ('opinion-'+key,self.project,self.mission)).fetchone()
+        if claim is None:
+            return 'no-successor-claim'
+        if claim['released'] and claim['outcome']=='not_started' and claim['used']==0:
+            return 'successor-not-started'
+        if claim['released']:
+            # Receipt commit precedes successful settlement; it may have arrived
+            # just after the caller's first lookup.
+            if self._receipt(key) is not None:
+                return 'receipt-present'
+            return 'successor-reconciliation-required'
+        return 'waiting-for-original-receipt'
+
     def pending_endpoint(self, key):
         """Record an ambiguous standalone invocation, including when its owner is still running."""
         with self.admission.store.transaction() as db:

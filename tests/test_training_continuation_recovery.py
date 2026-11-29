@@ -23,7 +23,10 @@ class SourceRecovery(unittest.TestCase):
         host.attempt_ref = {'run_id':'run'}
         host.consumer = Mock()
         host.consumer.lookup_opinion_consumption.return_value = None
-        self.assertEqual(host.reconcile_endpoint(), 'waiting-for-original-receipt')
+        for state in ('waiting-for-original-receipt','no-successor-claim','successor-not-started',
+                      'successor-reconciliation-required'):
+            host.consumer.missing_receipt_state.return_value = state
+            self.assertEqual(host.reconcile_endpoint(),state)
         host.consumer.ensure_opinion_consumption.assert_not_called()
         host.consumer.pending_endpoint.assert_not_called()
 
@@ -300,6 +303,21 @@ class SourceRecovery(unittest.TestCase):
         updated = dict(contract,successor_context_version=1,followup_tasks_at_retirement=pending)
         db.execute.return_value.fetchone.return_value = dict(contract=json.dumps(updated))
         self.assertEqual(host.spec('pending')['handoff']['followup_tasks_at_retirement'],pending)
+
+    def test_missing_opinion_receipt_uses_durable_claim_outcome(self):
+        from agent_runtime.native_opinion import NativeOpinionConsumer
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp)/'ledger')
+            admission = Admission(store)
+            consumer = NativeOpinionConsumer(admission,project='p',mission='m',tree=tmp,branch='b',
+                output=tmp,profile={},model='fixture',reservation=10,load_evidence=None)
+            self.assertEqual(consumer.missing_receipt_state('key'),'no-successor-claim')
+            with store.transaction() as db:
+                db.execute("""INSERT INTO agent_claims(identity,project,mission,cycle,binding,reserved)
+                    VALUES('opinion-key','p','m','cycle','{}',10)""")
+            self.assertEqual(consumer.missing_receipt_state('key'),'waiting-for-original-receipt')
+            admission.settle('opinion-key',0,outcome='not_started')
+            self.assertEqual(consumer.missing_receipt_state('key'),'successor-not-started')
 
     def test_standalone_pending_observation_survives_restart_without_releasing_claim(self):
         from agent_runtime.native_opinion import NativeOpinionConsumer
