@@ -76,6 +76,17 @@ class Continuations:
                 raise ValueError('continuation belongs to another supervisor')
         return intent
 
+    def retirement_receipt(self, source, intent):
+        """A source may exit after receiving this durable supervisor acknowledgment."""
+        with self.store.transaction() as db:
+            row = self._row(db, intent)
+            if row['source'] != source:
+                raise ValueError('source session identity mismatch')
+            if row['state'] == 'prepared':
+                return None
+            return dict(intent=intent, source=source, supervisor=row['supervisor'],
+                        project=row['project'], mission=row['mission'])
+
     def advance(self, intent, host):
         """Called by a trusted host after restart too. No model call while waiting.
 

@@ -90,9 +90,13 @@ Continuations(Store(sys.argv[1]),'project','mission').advance(sys.argv[2], Host(
                 def verify_consumption(self, key, session, contract, receipt):
                     return receipt == {'packet_for': key}
             host = Host()
+            self.assertIsNone(c.retirement_receipt('old', key))
             self.assertEqual(c.poll('service', host)[key], 'awaiting-supervisor')
             host.accepted = host.ready = True
             self.assertEqual(c.poll('service', host)[key], 'armed')
+            self.assertEqual(c.retirement_receipt('old', key)['supervisor'], 'service')
+            with self.assertRaisesRegex(ValueError, 'identity mismatch'):
+                c.retirement_receipt('different', key)
             self.assertEqual(host.launches, 0)
             host.stopped = True
             self.assertEqual(c.poll('service', host)[key], 'claimed')

@@ -52,13 +52,13 @@ jobs:
         include:
           - layer: unit
             minutes: 4
-            suites: tests.test_single_main tests.test_handoff_basis
+            suites: tests.test_single_main tests.test_handoff_basis tests.test_context_baseline
           - layer: integration
             minutes: 8
-            suites: tests.test_research_handoff tests.test_task_runtime tests.test_training_exit
+            suites: tests.test_research_handoff tests.test_task_runtime tests.test_training_exit tests.test_mission_contract tests.test_mission_graph
           - layer: recovery-and-contention
             minutes: 12
-            suites: tests.test_adaptive_slots tests.test_worker_settlement tests.test_research_watchdog tests.test_training_supervisor
+            suites: tests.test_adaptive_slots tests.test_worker_settlement tests.test_research_watchdog tests.test_training_supervisor tests.test_mission_continuation
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -70,6 +70,6 @@ jobs:
         env:
           TEST_SUITES: ${{ matrix.suites }}
         run: python -B scripts/run_ci_tests.py $TEST_SUITES -v
-      - name: Verify the recovery regression detects lost reconciliation
+      - name: Detect mutations in recovery, retirement, receipt and graph gates
         if: matrix.layer == 'recovery-and-contention'
         run: python -B scripts/check_research_mutation.py
