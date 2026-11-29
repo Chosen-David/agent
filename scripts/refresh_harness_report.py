@@ -217,8 +217,14 @@ def render(ledger, catalog, scopes, trials):
                                       f"<p>实验 <code>{experiments}</code></p></details>")
                 decision_html = (f"<details><summary>最近研究决策</summary><p>{escape(decision['summary'])}</p>"
                                  f"<p><code>{escape(decision['id'])}</code></p>{''.join(references)}</details>")
-            waits = ''.join(f"<li>{escape(h['state'])} · <code>{escape(h['intent'])}</code></li>"
-                           for h in snap.get('continuations',[]))
+            waits = ''.join(
+                f"<li><details><summary>接力 {escape(h['state'])} · <code>{escape(h['intent'])}</code></summary>"
+                f"<p>交接时合同版本 {int(h['basis'][0])} · 研究图版本 {int(h['basis'][1])}</p>"
+                f"<dl><dt>来源 Session</dt><dd>{escape(h['source'])}</dd>"
+                f"<dt>责任 Supervisor</dt><dd>{escape(h['supervisor'] or '尚未认领')}</dd>"
+                f"<dt>后继 Session</dt><dd>{escape(h['successor'] or '尚无登记')}</dd>"
+                f"<dt>唤醒条件</dt><dd>{escape(str(h['wake_condition']))}</dd></dl></details></li>"
+                for h in snap.get('continuations', []))
             dependencies = []
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='mission_intake_after'").fetchone():
                 for request_id, in db.execute("""SELECT request_id FROM mission_intake_after
