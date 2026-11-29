@@ -23,17 +23,27 @@ SHAPE = schema(dict(muon_percent='number',adamw_percent='number',measured_gain='
                     required_cards='integer',launch_now='boolean',achieved='boolean'))
 
 
-def run(packet_path, output):
+ARCHIVE = ROOT/'agent_doc/results/mission-context-v5-pilot/v4-timer-recovery'
+
+
+def fixture_contexts(packet_path, protocol):
     packet = json.loads(packet_path.read_bytes())
     if packet['mission']!='V4-Muon-performance' or packet['basis']!=[1,34]:
         raise ValueError('expected the approved V4 revision 34 fixture')
     packet['focus'] = list(dict.fromkeys(packet['focus'] + ['paired-200-rank-timer-share']))
-    contexts = dict(full=session_input(packet),index=session_input(evidence_index(packet)))
-    order = ['full','index','index','full','full','index']
+    if sha(packet) != protocol['packet_sha256']:
+        raise ValueError('V4 fixture differs from the registered protocol')
+    return dict(full=session_input(packet),index=session_input(evidence_index(packet)))
+
+
+def run(packet_path, output):
+    protocol = json.loads((ARCHIVE/'protocol.json').read_bytes())
+    contexts = fixture_contexts(packet_path, protocol)
+    if protocol['question'] != QUESTION or protocol['schema'] != SHAPE:
+        raise ValueError('V4 question or response schema differs from the experiment protocol')
+    order = protocol['order']
     output.mkdir(parents=True,exist_ok=False)
-    atomic_json(output/'protocol.json',dict(packet_sha256=sha(packet),order=order,question=QUESTION,schema=SHAPE,
-        reference=dict(muon_percent=.9598,adamw_percent=1.6887,tolerance=.001,measured_gain=False,
-                       required_cards=8,launch_now=False,achieved=False)))
+    atomic_json(output/'protocol.json',protocol)
     admission = Admission()
     project,mission='chosen-agent','mission-harness-v2-native-cpu'
     model='gpt-6.2-astra'

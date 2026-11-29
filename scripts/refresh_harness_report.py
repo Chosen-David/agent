@@ -27,6 +27,8 @@ def v4_timer_trials(trials):
     review = json.loads((folder/'verification.json').read_bytes())
     if review['status'] != 'usable-with-scope' or review['packet_sha256'] != protocol['packet_sha256']:
         raise ValueError('V4 verification is not bound to this packet')
+    from scripts.benchmark_v4_timer_recovery import fixture_contexts
+    contexts = fixture_contexts(folder/'fixture.json',protocol)
     reference = protocol['reference']
     samples = {'full':[], 'index':[]}
     rows = []
@@ -35,6 +37,8 @@ def v4_timer_trials(trials):
         sample = json.loads((folder/name).read_bytes())
         receipt,reply = sample['receipt'],sample['reply']
         identity = receipt['identity']
+        if sample['prompt_sha256'] != sha(protocol['question']+'\nFrozen mission evidence:\n'+contexts[arm]):
+            raise ValueError('V4 trial prompt differs from archived conditions')
         if ((number,arm,identity['context_id'],identity['invocation_id'],sha(reply)) !=
                 (verified['trial'],verified['arm'],verified['context'],verified['invocation'],verified['response_sha256'])
                 or sha(reply)!=receipt['response_sha256'] or receipt['status']!='completed'
