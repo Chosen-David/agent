@@ -111,7 +111,14 @@ def _fresh_cli_usage(lines, *, allow_tools):
         raise ValueError('cached input must be a subset, not extra tokens')
     if not isinstance(thread_id,str) or not thread_id:
         raise ValueError('missing fresh thread identity')
-    return {'thread_id':thread_id, 'input_tokens':usage['input_tokens'],
+    optional = {}
+    for field, maximum in (('reasoning_output_tokens','output_tokens'), ('cache_write_input_tokens','input_tokens')):
+        if field in usage and usage[field] is not None:
+            count = usage[field]
+            if type(count) is not int or not 0 <= count <= usage[maximum]:
+                raise ValueError('invalid optional token usage: ' + field)
+            optional[field] = count
+    return {**optional, 'thread_id':thread_id, 'input_tokens':usage['input_tokens'],
             'cached_input_tokens':usage['cached_input_tokens'], 'output_tokens':usage['output_tokens'],
             'total_tokens':usage['input_tokens'] + usage['output_tokens'],
             'source':'Codex fresh single turn.completed server usage',

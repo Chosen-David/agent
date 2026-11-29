@@ -74,6 +74,20 @@ class UsageShapeTests(unittest.TestCase):
                 with self.subTest(parser=parser.__name__, earlier_snapshot=wrong):
                     self.reject(parse, data)
 
+    def test_optional_worker_usage_is_preserved_without_double_counting(self):
+        from agent_runtime.token_usage import worker_turn_usage
+        events = jsonl_events()
+        usage = events[-1]['usage']
+        parse = lambda: worker_turn_usage(map(json.dumps,events))
+        self.assertNotIn('reasoning_output_tokens',parse())
+        usage.update(reasoning_output_tokens=1,cache_write_input_tokens=0)
+        result = parse()
+        self.assertEqual((result['reasoning_output_tokens'],result['cache_write_input_tokens'],result['total_tokens']),
+                         (1,0,13))
+        usage['reasoning_output_tokens'] = 4
+        with self.assertRaises(ValueError):
+            parse()
+
     def test_jsonl_wrong_item_containers_fail_controlled(self):
         for wrong in (None, False, 1, 'bad', []):
             data = jsonl_events()
