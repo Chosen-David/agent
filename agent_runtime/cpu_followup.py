@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -169,14 +170,15 @@ def run_producer(target, binding, status):
         # Persist launch evidence before the producer can cause any effects.
         sync_directory(target)
         with subprocess.Popen([sys.executable,'-I','-c',runner,str(script)],stdin=subprocess.PIPE,
-                              stdout=output,stderr=errors) as child:
+                              stdout=output,stderr=errors,start_new_session=True) as child:
             status['producer_pid'] = child.pid
             try:
                 child.communicate(source,timeout=binding['timeout_seconds'])
             except subprocess.TimeoutExpired:
-                child.kill()
+                status['timed_out'] = True
+                os.killpg(child.pid, signal.SIGKILL)
                 child.communicate()
-            status['returncode'] = child.returncode
+            status['returncode'] = 124 if status.get('timed_out') else child.returncode
         os.fsync(output.fileno())
         os.fsync(errors.fileno())
     if status['returncode']==0:

@@ -164,6 +164,22 @@ with patch('agent_runtime.cpu_followup.subprocess.Popen',side_effect=lambda *a,*
             self.assertTrue(recovered.verify_followup('same',proposal,binding,receipt))
             self.assertFalse((root/digest(canonical(choices[0]['proposal']))).exists())
 
+    def test_timeout_stops_producer_group_before_late_file_write(self):
+        from agent_runtime.cpu_followup import calculate
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            worker = root/'worker.py'
+            marker = root/'late'
+            child = f"import time;from pathlib import Path;time.sleep(1.4);Path({str(marker)!r}).touch()"
+            worker.write_text(f"import subprocess,sys,time\nsubprocess.Popen([sys.executable,'-c',{child!r}])\ntime.sleep(10)")
+            adapter = CPUReproduction(root,{},worker,digest(worker.read_bytes()),digest(canonical(42)),1)
+            calculate(root,adapter.binding)
+            receipt = json.loads((root/'receipt.json').read_bytes())
+            self.assertTrue(receipt['timed_out'])
+            self.assertEqual(receipt['returncode'],124)
+            time.sleep(.7)
+            self.assertFalse(marker.exists())
+
     def test_changed_input_blocks_launch_and_changed_during_run_blocks_acceptance(self):
         for change_before in (True,False):
             with self.subTest(change_before=change_before), tempfile.TemporaryDirectory() as tmp:
