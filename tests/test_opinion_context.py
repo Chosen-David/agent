@@ -28,3 +28,24 @@ class OpinionContext(unittest.TestCase):
             compact['contract'][name] = compact['contract'][target]
         self.assertEqual(json.dumps(compact,sort_keys=True), json.dumps(packet,sort_keys=True))
         self.assertEqual(packet['contract'], contract)
+
+    def test_archived_lookup_checks_content_scope_and_state(self):
+        from pathlib import Path
+        import tempfile
+        from agent_runtime.mission_views import archived_evidence, evidence_index
+        packet=dict(project='p',mission='m',role='critic',focus=['exp'],basis=[1,4],
+                    state_sha256='old',nodes=[dict(id='exp',kind='experiment',links={})])
+        digest=evidence_index(packet)['packet_sha256']
+        args=dict(digest=digest,project='p',mission='m',role='critic',focus=['exp'],ids=['exp'],state_sha256='old')
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'packet.json'
+            path.write_text(json.dumps(packet))
+            self.assertEqual(archived_evidence(path,**args)['basis'],[1,4])
+            with self.assertRaisesRegex(ValueError,'scope'):
+                archived_evidence(path,**dict(args,role='primary'))
+            with self.assertRaisesRegex(ValueError,'snapshot digest'):
+                archived_evidence(path,**dict(args,state_sha256='new'))
+            packet['nodes'][0]['summary']='modified'
+            path.write_text(json.dumps(packet))
+            with self.assertRaisesRegex(ValueError,'packet digest'):
+                archived_evidence(path,**args)

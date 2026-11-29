@@ -111,6 +111,7 @@ def session_input(packet):
 def evidence_index(packet):
     """Expose scoped node identities, relationships and known counterevidence up front."""
     index = {k:v for k,v in packet.items() if k not in ('nodes','experiment_observations')}
+    index['packet_sha256'] = hashlib.sha256(_encoded(packet).encode()).hexdigest()
     index['catalog'] = []
     for node in packet['nodes']:
         entry = dict(id=node['id'],kind=node['kind'],links=node['links'])
@@ -134,6 +135,17 @@ def retrieve_nodes(packet, ids, *, state_sha256):
     return dict(project=packet['project'],mission=packet['mission'],basis=packet['basis'],
                 state_sha256=state_sha256,nodes=[nodes[i] for i in dict.fromkeys(ids)],
                 experiment_observations={i:observations[i] for i in ids if i in observations})
+
+
+def archived_evidence(path, *, digest, project, mission, role, focus, ids, state_sha256):
+    """Retrieve from the exact role-scoped packet previously delivered by the host."""
+    with path.open(encoding='utf-8') as stream:
+        packet = json.load(stream)
+    if hashlib.sha256(_encoded(packet).encode()).hexdigest() != digest:
+        raise ValueError('archived packet digest mismatch')
+    if (packet['project'],packet['mission'],packet['role'],packet['focus']) != (project,mission,role,focus):
+        raise ValueError('archived packet scope mismatch')
+    return retrieve_nodes(packet,ids,state_sha256=state_sha256)
 
 
 def render_human(snapshot, state_hash):
@@ -194,7 +206,16 @@ def main():
     parser.add_argument('--format', choices=('packet', 'html', 'both', 'index', 'evidence'), default='packet')
     parser.add_argument('--id', action='append', default=[])
     parser.add_argument('--state-sha256')
+    parser.add_argument('--from-packet', type=Path, help='retrieve from the archived role-scoped packet')
+    parser.add_argument('--packet-sha256', help='packet digest from the original evidence index')
     args = parser.parse_args()
+    if args.from_packet is not None or args.packet_sha256 is not None:
+        if (args.format != 'evidence' or args.training_registry or not args.from_packet or
+                not args.packet_sha256 or not args.state_sha256):
+            parser.error('archived retrieval requires evidence format, packet path, packet and state digests')
+        print(_encoded(archived_evidence(args.from_packet,digest=args.packet_sha256,project=args.project,
+              mission=args.mission,role=args.role,focus=args.focus,ids=args.id,state_sha256=args.state_sha256)))
+        return
     uri = args.database.resolve(strict=True).as_uri() + '?mode=ro'
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.execute('BEGIN')
