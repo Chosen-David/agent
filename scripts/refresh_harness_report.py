@@ -42,11 +42,17 @@ def render(ledger, catalog, scopes, trials):
                                f'<code>{digest[:12]}</code></figcaption></figure>')
             latest = ''.join(f"<li><code>{escape(n['id'])}</code> · {escape(n['summary'])}</li>"
                              for n in evidence[-3:])
+            decision = next((n for n in reversed(snap['nodes']) if n['kind']=='decision'),None)
+            decision_html = ''
+            if decision:
+                references = ', '.join(escape(key) for key in decision['links']['based_on'])
+                decision_html = (f"<details><summary>最近研究决策</summary><p>{escape(decision['summary'])}</p>"
+                                 f"<p><code>{escape(decision['id'])}</code> · 依据 <code>{references}</code></p></details>")
             waits = ''.join(f"<li>{escape(h['state'])} · <code>{escape(h['intent'])}</code></li>"
                            for h in snap.get('continuations',[]))
             cards.append(f"<article><h3>{escape(mission)}</h3><p>{escape(snap['outcome']['status'])}"
                          f" · 合同 {snap['basis'][0]} · 研究图 {snap['basis'][1]}</p>"
-                         f"{''.join(figures)}<details><summary>最近证据与接力记录</summary><ul>{latest}{waits}</ul>"
+                         f"{''.join(figures)}{decision_html}<details><summary>最近证据与接力记录</summary><ul>{latest}{waits}</ul>"
                          f"<p>状态摘要 <code>{packet['state_sha256']}</code></p></details></article>")
     rows = []
     conditions = set()
