@@ -20,6 +20,11 @@ class CPUFollowupTests(unittest.TestCase):
                 args = (path,proposal,script,digest(script.read_bytes()),digest(canonical(42)),10)
                 a = CPUReproduction(*args)
                 self.assertIsNone(a.authorize_followup(dict(proposal,evidence=['b'])))
+                changed_proposal = dict(proposal,evidence=['b'])
+                with self.assertRaisesRegex(ValueError,'unbound CPU calculation'):
+                    a.ensure_followup('key',changed_proposal,None)
+                self.assertFalse(a.verify_followup('key',changed_proposal,None,{}))
+                self.assertEqual(list(path.iterdir()),[script])
                 binding = a.authorize_followup(proposal)
                 if changed:
                     script.write_text("raise RuntimeError('must never execute')")

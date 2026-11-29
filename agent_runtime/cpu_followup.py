@@ -46,7 +46,7 @@ class CPUReproduction:
             return dict(self.binding)
 
     def ensure_followup(self, key, proposal, binding):
-        if key != proposal['task'] or binding != self.authorize_followup(proposal):
+        if binding is None or key != proposal['task'] or binding != self.authorize_followup(proposal):
             raise ValueError('unbound CPU calculation')
         target = self.directory / self.proposal_digest
         receipt = target/'receipt.json'
@@ -76,7 +76,7 @@ class CPUReproduction:
         return None
 
     def verify_followup(self, key, proposal, binding, receipt):
-        if key != proposal['task'] or binding != self.authorize_followup(proposal):
+        if binding is None or key != proposal['task'] or binding != self.authorize_followup(proposal):
             return False
         target = self.directory/self.proposal_digest
         if receipt != json.loads((target/'receipt.json').read_bytes()) or receipt['returncode'] != 0:
