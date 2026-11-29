@@ -33,3 +33,31 @@ class RegistryTests(unittest.TestCase):
                 db.execute('UPDATE training_attempt_history SET previous=?',(json.dumps(prior),))
             with self.assertRaisesRegex(ValueError,'pinned request'):
                 reconcile(snapshot,path)
+
+    def test_exit_replay_keeps_mission_open(self):
+        from agent_runtime.core import Store
+        from agent_runtime.research_workers import Admission
+        from agent_runtime.resource_governor import CONTRACT_FIELDS, authorize, record_contract
+        from agent_runtime.mission_state import MissionGraph
+        from agent_runtime.mission_experiments import bind_experiment, observe_exit
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = root/'catalog'
+            with sqlite3.connect(catalog) as db:
+                db.execute('CREATE TABLE training_claims(claim PRIMARY KEY,owner,request,status,rc,host,pid,child,heartbeat)')
+                db.execute('INSERT INTO training_claims VALUES(?,?,?,?,?,?,?,?,?)',
+                           ('c','owner','{"run_id":"trial"}','running',None,'local',1,2,3))
+            store = Store(root/'ledger')
+            Admission(store)
+            authorize(store,'p','m','strict','receipt',0)
+            record_contract(store,'p','m',dict.fromkeys(CONTRACT_FIELDS,'receipt'),expected_revision=0,
+                            approval='test',verify_approval=lambda *args: True)
+            graph = MissionGraph(store,'p','m')
+            graph.append('q','question','question',links={},basis=(1,0))
+            bind_experiment(graph,catalog,node='trial',summary='trial',tests=['q'],basis=(1,1),claim='c',owner='owner')
+            self.assertIsNone(observe_exit(graph,catalog,'trial'))
+            with sqlite3.connect(catalog) as db:
+                db.execute("UPDATE training_claims SET status='awaiting-validation',rc=0")
+            self.assertEqual(observe_exit(graph,catalog,'trial'),3)
+            self.assertEqual(observe_exit(MissionGraph(Store(root/'ledger'),'p','m'),catalog,'trial'),3)
+            self.assertEqual(graph.snapshot()['outcome']['status'],'IN_PROGRESS')
