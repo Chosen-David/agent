@@ -23,6 +23,14 @@ p,li{line-height:1.75}details{border-top:1px solid #9eaea5;padding:1em 0}summary
 <details><summary>重试外部副作用需要哪些证据</summary>
 <p>Temporal 把可重放的工作流决定与 Activity 的外部执行分开。执行方可能在完成副作用后丢失确认，因此 Activity 要考虑幂等性。对这里的训练，稳定的认领键解决归属，owner 区分尝试；对接力，持久化意图解决“应该做什么”，宿主回查解决“实际上做了什么”。若宿主无法确定旧执行是否存在，重新启动模型或 GPU 作业仍可能产生重复消耗。</p>
 <p><a href="https://docs.temporal.io/durable-execution">Durable Execution</a> · <a href="https://docs.temporal.io/activity-definition">Activity Definition</a></p></details>
+<details><summary>后续任务落账与 Session 消费确认分属两个数据库时，怎样恢复？</summary>
+<p>AWS 的关系型 outbox 示例在同一个事务中更新业务行与待投递事件，转发进程读取已提交事件，消费者用事件身份处理重复投递。Temporal 对 Activity 的建议也要求外部动作能够安全重试。两者都把幂等要求落实到实际执行方。<a href="https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html">AWS outbox 实现</a> · <a href="https://docs.temporal.io/activity-definition#idempotency">Temporal Activity 幂等约定</a></p>
+<p>本地保留既有实验 catalog 与 Mission 账本。退休接力路径先核验新 Session 身份、原意见和合同修订，将后续任务及合同绑定提交到 catalog，再在 Mission 账本确认消费。两次提交各有自己的事务。第一次成功后若进程退出，Mission 仍持有原认领，重放相同任务键即可找回已有行。任务内容或合同摘要改变时，重放会失败并留下待核验的冲突。</p>
+<table><thead><tr><th>故障窗口</th><th>本地可观测结果</th><th>证据</th></tr></thead><tbody>
+<tr><td>任务已提交，消费确认尚未写入</td><td>重开两个 SQLite 账本后，原键只保留一项提案，接力转为 consumed。</td><td><a href="../../tests/test_training_continuation_recovery.py">故障注入</a> · <a href="../../scripts/check_research_mutation.py">删除登记步骤的变异测试</a></td></tr>
+<tr><td>CPU 作业已提交，监督进程死亡</td><td>独立 Worker 完成原作业，新监督进程读取结果；本试验 CPU 作业执行一次。</td><td><a href="../../tests/test_followup_process_recovery.py">真实进程恢复试验</a></td></tr>
+<tr><td>宿主机整体重启</td><td>仍需验证服务从持久账本重新启动，并与外部执行器对账。当前生产观察者和同机锁的证明范围限于活跃宿主。</td><td><a href="index.html#remaining">生产验收缺口</a></td></tr>
+</tbody></table></details>
 <details><summary>从 AI Scientist-v2 移植研究图，保留独立的任务终结门禁</summary>
 <p>固定源码中，Experiment Manager 管理初始实现、基线调参、创新研究和消融阶段。它用 pickle 保存 journals、阶段历史、配置和当前阶段。搜索器先按叶子状态筛选可行树，再概率性选择未超出修复深度的错误叶子进行调试。达到阶段最大迭代数也可使阶段结束。对 V5，数学假设失效与实现报错需要分别记录；对 V4，一个实验可以为多个优化方向提供证据。我们的图允许共享实验，并把阶段上限与 Mission 的独立验收分别处理。</p>
 <p>论文报告了获工作坊同行评审接收的个案。这提供了端到端科研产物的实例；本地 V4 的吞吐、V5 的损失和无人值守接力成功率仍需本地测量。</p>
