@@ -163,6 +163,14 @@ class TrainingHost:
         c=self.c
         if self.attempt()['recorded_status']!='running':
             raise RuntimeError('cannot bootstrap long-wait trial without a running producer')
+        navigation = None
+        if 'source_task_binding' in c:
+            binding = c['source_task_binding']
+            root = Path(binding['project_root'])
+            if not root.is_absolute():
+                raise ValueError('source task binding requires an absolute project root')
+            navigation = task_navigation(root, task_ids=[binding['task_id']], summary_chars=256,
+                                         progress_chars=64, limit=1, max_chars=4096)
         node, revision = self.bind_source()
         worker=dict(identity=c['source_worker'],task='handoff active training',branch=git(ROOT,'symbolic-ref','--short','HEAD'),
                     worktree=str(ROOT),output=str(self.folder))
@@ -183,14 +191,7 @@ class TrainingHost:
                 packet = compile_packet(snapshot, focus=[node], role='primary')
                 mode=c.get('source_context','full')
                 context_text=source_context(packet,mode)
-                navigation = None
-                if 'source_task_binding' in c:
-                    binding = c['source_task_binding']
-                    root = Path(binding['project_root'])
-                    if not root.is_absolute():
-                        raise ValueError('source task binding requires an absolute project root')
-                    navigation = task_navigation(root, task_ids=[binding['task_id']], summary_chars=256,
-                                                 progress_chars=64, limit=1, max_chars=4096)
+                if navigation is not None:
                     context_text += '\nDerived task navigation (advisory):\n' + json.dumps(
                         navigation, ensure_ascii=False, separators=(',', ':'))
                 prompt=('You are assessing a possible handoff for the focused external training attempt. '

@@ -41,6 +41,26 @@ class SourceRecovery(unittest.TestCase):
             self.assertEqual(json.loads((host.folder/'source.json').read_bytes())['answer']['action'],'continue')
             host.admission.settle.assert_called_once_with('source',None,outcome='insufficient')
 
+    def test_invalid_task_binding_can_be_corrected_before_source_claim(self):
+        from unittest.mock import Mock
+        host = TrainingHost.__new__(TrainingHost)
+        host.attempt = lambda: {'recorded_status': 'running'}
+        host.admission = Mock()
+        host.bind_source = Mock(side_effect=RuntimeError('passed binding preflight'))
+        host.c = {'source_task_binding': {'project_root': 'relative', 'task_id': 'task'}}
+        with self.assertRaisesRegex(ValueError, 'absolute project root'):
+            host.source()
+        host.bind_source.assert_not_called()
+        host.admission.reserve.assert_not_called()
+        with tempfile.TemporaryDirectory() as tmp:
+            host.c['source_task_binding']['project_root'] = tmp
+            with patch('scripts.supervise_training_continuation.task_navigation', return_value={}) as nav:
+                with self.assertRaisesRegex(RuntimeError, 'passed binding preflight'):
+                    host.source()
+                nav.assert_called_once_with(Path(tmp), task_ids=['task'], summary_chars=256,
+                                            progress_chars=64, limit=1, max_chars=4096)
+        host.bind_source.assert_called_once_with()
+
     def test_endpoint_reconciliation_never_starts_a_missing_successor(self):
         from unittest.mock import Mock
         host = TrainingHost.__new__(TrainingHost)
