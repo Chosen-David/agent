@@ -663,7 +663,7 @@ if __name__=='__main__':
     parser.add_argument('config',type=Path)
     parser.add_argument('--followup-adapter',type=Path,help='trusted Python executor or pinned cpu-reproduction/v1 JSON policy')
     parser.add_argument('--followup-adapter-sha256',help='pin the approved executor bytes across retries')
-    parser.add_argument('--guard',action='store_true',help='supervise serve with bounded process-crash recovery')
+    parser.add_argument('--guard',action='store_true',help='restart a crashed supervisor or retired follow-up observer within its deadline')
     parser.add_argument('--service-state-dir',type=Path,help='existing host runtime directory for worker locks and crash receipts')
     args=parser.parse_args()
     if args.followup_adapter_sha256 and not args.followup_adapter:
@@ -673,12 +673,16 @@ if __name__=='__main__':
     folder=args.config.resolve().parent
     state_dir=args.service_state_dir.resolve(strict=True) if args.service_state_dir else folder
     config=read(args.config)
+    if args.mode=='await_retired_followup':
+        # The follow-up observer coexists with the original training supervisor.
+        state_dir = state_dir/'retired-followup'
+        state_dir.mkdir(mode=0o700,exist_ok=True)
     if args.guard:
-        if args.mode!='serve':
-            parser.error('--guard requires serve')
-        command=[sys.executable,str(Path(__file__).resolve()),'serve',str(args.config.resolve())]
+        if args.mode not in ('serve','await_retired_followup'):
+            parser.error('--guard requires serve or await_retired_followup')
+        command=[sys.executable,str(Path(__file__).resolve()),args.mode,str(args.config.resolve())]
         if args.service_state_dir:
-            command.extend(['--service-state-dir',str(state_dir)])
+            command.extend(['--service-state-dir',str(args.service_state_dir.resolve(strict=True))])
         if args.followup_adapter:
             adapter = args.followup_adapter.resolve(strict=True)
             digest = args.followup_adapter_sha256 or hashlib.sha256(adapter.read_bytes()).hexdigest()
@@ -690,11 +694,11 @@ if __name__=='__main__':
     if args.followup_adapter:
         host.followup_adapter = load_followup_adapter(args.followup_adapter,args.followup_adapter_sha256)
     try:
-        if args.mode=='serve':
+        if args.mode in ('serve','await_retired_followup'):
             with try_owner_lock(state_dir/'service-worker.lock') as owner:
                 if not owner:
                     sys.exit(os.EX_TEMPFAIL)
-                result = host.serve()
+                result = getattr(host,args.mode)()
         else:
             result = getattr(host,args.mode)()
         if result is not None:
