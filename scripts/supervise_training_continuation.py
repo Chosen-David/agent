@@ -283,7 +283,8 @@ class TrainingHost:
         self.record_followup(key,revision,response)
         atomic_json(self.folder/'endpoint-consumption.json',dict(key=key,response=response,
                     contract_revision=revision,attempt=self.attempt_ref))
-        self.advance_verified_task(key,revision)
+        if self.followup_adapter is not None:
+            return dict(delivery='consumed',followup=self.advance_verified_task(key,revision))
         return 'consumed'
 
     def advance_verified_task(self,key,revision):
@@ -370,7 +371,7 @@ class TrainingHost:
         if not self.verify_successor_delivery(key,row['session'],contract,response):
             raise SuccessorReconciliationError('historical successor receipt failed verification')
         if self.followup_adapter is not None:
-            self.advance_verified_task(key,contract['basis'][0])
+            return dict(delivery='consumed',followup=self.advance_verified_task(key,contract['basis'][0]))
         return 'consumed'
 
     def reconcile_review_dispatch(self, incident):
@@ -560,7 +561,9 @@ class TrainingHost:
                         reviewed=self.reviewer(),time_ns=time.monotonic_ns()))
                     atomic_json(self.folder/'service.json',status)
                     if self.followup_adapter is not None:
-                        self.reconcile_retired_followup()
+                        result = self.reconcile_retired_followup()
+                        status['followup'] = result['followup']
+                        atomic_json(self.folder/'service.json',status)
                     return
             atomic_json(self.folder/'service.json',status)
             time.sleep(1 if status['state']=='waiting-for-source' else self.c['poll_seconds'])

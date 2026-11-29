@@ -51,6 +51,14 @@ class SourceRecovery(unittest.TestCase):
                 db.execute("UPDATE mission_continuations SET state='consumed',session='s',receipt='{}'")
             self.assertEqual(host.reconcile_retired_followup(),'consumed')
             host.verify_successor_delivery.assert_called_once_with('key','s',{'external_jobs':['job']},{})
+            with host.admission.store.transaction() as db:
+                db.execute("UPDATE mission_continuations SET contract=?", (json.dumps(
+                    dict(external_jobs=['job'],basis=[1,0])),))
+            host.followup_adapter = object()
+            host.advance_verified_task = Mock(return_value='awaiting-authorization')
+            self.assertEqual(host.reconcile_retired_followup(),
+                             dict(delivery='consumed',followup='awaiting-authorization'))
+            host.advance_verified_task.assert_called_once_with('key',1)
             host.attempt_ref['claim'] = 'other'
             with self.assertRaises(SuccessorReconciliationError):
                 host.reconcile_retired_followup()
