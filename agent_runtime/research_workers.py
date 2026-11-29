@@ -240,6 +240,27 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
     return 0
 
 
+def run_endpoint_review(admission, worker, *, incident, comparison_sha256, contract_revision, **launch):
+    """Validate one comparison-bound endpoint review and seal the accepted bytes at production."""
+    import re
+    if not isinstance(incident, str) or not incident.strip():
+        raise ValueError('endpoint review requires a watchdog incident')
+    if not isinstance(comparison_sha256, str) or not re.fullmatch('[a-f0-9]{64}', comparison_sha256):
+        raise ValueError('endpoint review requires a comparison digest')
+    if type(contract_revision) is not int or contract_revision < 1 or not launch.get('mission'):
+        raise ValueError('endpoint review requires a pinned mission contract')
+    def valid(body):
+        review = json.loads(body)
+        limitations = review.get('limitations')
+        next_task = review.get('continuation_prompt')
+        return (review.get('source_sha256') == comparison_sha256 and review.get('incidence') == incident
+                and isinstance(limitations, list) and bool(limitations)
+                and all(isinstance(item, str) and item.strip() for item in limitations)
+                and isinstance(next_task, str) and bool(next_task.strip()))
+    return run_native_worker(admission, worker, artifact_name='review.json', validate_output=valid,
+                             contract_revision=contract_revision, **launch)
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('assignments',type=Path)

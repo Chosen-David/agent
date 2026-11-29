@@ -75,6 +75,22 @@ class Settlement(unittest.TestCase):
                 spawn.assert_not_called()
             self.host.settle.assert_called_once_with('one', 0, outcome='not_started')
 
+    def test_endpoint_review_binds_validated_bytes_to_revision_and_incident(self):
+        import json
+        from agent_runtime.research_workers import run_endpoint_review
+        digest = 'a'*64
+        body = dict(source_sha256=digest,incidence='incident',limitations=['single seed'],continuation_prompt='compare')
+        with patch('agent_runtime.research_workers.run_native_worker',return_value=0) as launch:
+            self.assertEqual(run_endpoint_review(Mock(),{},incident='incident',comparison_sha256=digest,
+                                                contract_revision=3,mission='m'),0)
+        options = launch.call_args.kwargs
+        self.assertEqual((options['artifact_name'],options['contract_revision']),('review.json',3))
+        validate = options['validate_output']
+        self.assertTrue(validate(json.dumps(body).encode()))
+        for change in (dict(incidence='other'),dict(source_sha256='b'*64),dict(limitations=[' ']),
+                       dict(continuation_prompt=[])):
+            self.assertFalse(validate(json.dumps(dict(body,**change)).encode()))
+
     def test_output_collision_before_process_creation(self):
         self.host = Mock()
         with tempfile.TemporaryDirectory() as tmp:
