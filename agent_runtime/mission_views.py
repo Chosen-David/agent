@@ -57,6 +57,26 @@ def compile_packet(snapshot, *, focus, role):
     return packet
 
 
+def session_input(packet):
+    """Serialize a compiled packet with exact duplicate contract fields referenced by name."""
+    original = _encoded(packet)
+    if 'contract_field_refs' in packet:
+        return original
+    kept, references, owners = {}, {}, {}
+    for name, value in packet['contract'].items():
+        encoded = _encoded(value)
+        if encoded in owners:
+            references[name] = owners[encoded]
+        else:
+            owners[encoded] = name
+            kept[name] = value
+    if references:
+        compact = _encoded(dict(packet, contract=kept, contract_field_refs=references))
+        if len(compact.encode()) < len(original.encode()):
+            return compact
+    return original
+
+
 def evidence_index(packet):
     """Expose scoped node identities, relationships and known counterevidence up front."""
     index = {k:v for k,v in packet.items() if k not in ('nodes','experiment_observations')}

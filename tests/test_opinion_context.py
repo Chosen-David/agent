@@ -18,3 +18,13 @@ class OpinionContext(unittest.TestCase):
     def test_python_equal_but_distinct_json_values_are_preserved(self):
         packet = dict(contract={},opinion={'allowed':False}, evidence={'near':{'allowed':0}})
         self.assertEqual(json.loads(prompt_packet(packet)), packet)
+
+    def test_source_packet_preserves_all_contract_fields_and_evidence(self):
+        from agent_runtime.mission_views import session_input
+        contract = dict(acceptance='相同要求'*100, stop_conditions='相同要求'*100, a=False, b=0)
+        packet = dict(contract=contract, nodes=['counterevidence'], basis=[1,2])
+        compact = json.loads(session_input(packet))
+        for name, target in compact.pop('contract_field_refs').items():
+            compact['contract'][name] = compact['contract'][target]
+        self.assertEqual(json.dumps(compact,sort_keys=True), json.dumps(packet,sort_keys=True))
+        self.assertEqual(packet['contract'], contract)

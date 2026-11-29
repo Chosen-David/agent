@@ -20,7 +20,7 @@ from agent_runtime.mission_continuation import Continuations
 from agent_runtime.mission_experiments import bind_experiment,read_attempt
 from agent_runtime.mission_outcomes import start_fence
 from agent_runtime.mission_state import MissionGraph
-from agent_runtime.mission_views import compile_packet
+from agent_runtime.mission_views import compile_packet, session_input
 from agent_runtime.native_opinion import NativeOpinionConsumer
 from agent_runtime.plan_review import sha
 from agent_runtime.research_workers import Admission,git
@@ -117,8 +117,8 @@ class TrainingHost:
                         'and evidence. Choose continue if there is useful immediate work in scope, and describe '
                         'that work. Choose retire only if progress on this endpoint requires external evidence; '
                         'in that case identify the next CPU-only decision and the evidence it needs. '
-                        'Preserve open work and do not launch another job.\n'
-                        +json.dumps(packet, ensure_ascii=False, separators=(',', ':')))
+                        'Preserve open work and do not launch another job. In contract_field_refs each key has '
+                        'the exact contract value of the named field.\n'+session_input(packet))
                 sent=True
                 identity,answer,receipt=server.run(c['model'],prompt,schema,ROOT,
                     start_fence=start_fence(self.admission.store,*self.scope,bound_revision=revision))
