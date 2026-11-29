@@ -17,11 +17,24 @@ cp "$here/probe.py" root/work/
     awk '/=> \// {print $3}' | sort -u | while read -r lib; do cp -L --parents "$lib" root/; done
 cp -L /lib64/ld-linux-x86-64.so.2 root/lib64/
 gcc -static "$here/init-control.c" -o root/init
+mode=${2:-clean}
+case "$mode" in
+    panic) touch root/work/inject-panic; ulimit -c 0 ;;
+    clean) ;;
+    *) exit 2 ;;
+esac
 truncate -s 384M guest.ext4
 mkfs.ext4 -q -F -d root guest.ext4
 for stage in 1 2; do
-    TMPDIR="$scratch" timeout 50 "$kernel" mem=192M ubd0="$scratch/guest.ext4" root=/dev/ubda rw init=/init con0=fd:0,fd:1 con=null ssl=null >"boot-$stage.log" 2>&1
+    code=0
+    TMPDIR="$scratch" timeout 50 "$kernel" mem=192M ubd0="$scratch/guest.ext4" root=/dev/ubda rw init=/init con0=fd:0,fd:1 con=null ssl=null >"boot-$stage.log" 2>&1 || code=$?
+    if [[ "$mode" == panic && "$stage" == 1 ]]; then
+        [[ "$code" == 134 ]]
+        grep -F "Kernel panic - not syncing: Attempted to kill init!" "boot-$stage.log"
+        continue
+    fi
+    [[ "$code" == 0 ]]
     grep -Eq '^GUEST_STATUS 0[[:space:]]*$' "boot-$stage.log"
 done
-grep '^EXTERNAL_COMMITTED ' boot-1.log
+grep -E '^(EXTERNAL_COMMITTED|COMMIT_BEFORE_CRASH) ' boot-1.log
 grep '^RECOVERED ' boot-2.log
