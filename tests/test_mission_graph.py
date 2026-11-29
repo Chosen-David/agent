@@ -259,6 +259,9 @@ class MissionGraphTests(unittest.TestCase):
             graph_delta(packet, since=3, state_sha256='obsolete')
         idx=evidence_index(packet)
         self.assertNotIn('summary',next(n for n in idx['catalog'] if n['id']=='paired'))
+        experiment=evidence_index(compile_packet(g.snapshot(),focus=['e'],role='primary'))
+        self.assertEqual(next(n['summary'] for n in experiment['catalog'] if n['id']=='paired'),
+                         'three blocks reversed')
         focused=evidence_index(compile_packet(g.snapshot(),focus=['paired'],role='executor'))
         self.assertEqual(next(n['summary'] for n in focused['catalog'] if n['id']=='paired'),
                          'three blocks reversed')
