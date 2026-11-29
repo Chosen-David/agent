@@ -1058,3 +1058,5 @@ AI-maintained concise index; implementation and evidence live in linked details.
 ## 2026-11-29
 
 - [ ] [MISSION-HARNESS-2] Mission 合同、跨 Session 接力、科研状态与能力评测。 ([进度和验收记录](task_details/MISSION-HARNESS-2.md))
+
+- [ ] [MISSION-HARNESS-2.1] 等待 Harness 2.0 验收及对应版本远端核验，随后推进上下文效率、自动编排与自演进。 ([任务与依赖](task_details/MISSION-HARNESS-2.1.md))

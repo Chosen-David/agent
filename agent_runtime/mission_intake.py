@@ -1,9 +1,11 @@
 """Host-side durable prompt intake. Deferred requirements never authorize execution."""
 import argparse
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import sys
 
 from .core import Store
@@ -64,11 +66,40 @@ def defer_after(store, project, request_id, digest, mission, predecessor, milest
                 all_of=json.loads(conditions),state='WAITING_DEPENDENCY')
 
 
+def status(ledger, project, request_id):
+    """Read one receipt without opening the prompt or creating any ledger objects."""
+    uri=Path(ledger).resolve(strict=True).as_uri()+'?mode=ro'
+    with closing(sqlite3.connect(uri,uri=True)) as db:
+        db.execute('BEGIN')
+        tables={r[0] for r in db.execute("""SELECT name FROM sqlite_master WHERE name IN
+            ('mission_intake_requests','mission_intake_after')""")}
+        row=None
+        if 'mission_intake_requests' in tables:
+            row=db.execute("""SELECT state,sha256,submitted_at FROM mission_intake_requests
+                WHERE project=? AND request_id=?""",(project,request_id)).fetchone()
+        if row is None:
+            raise KeyError('unknown project request')
+        result=dict(project=project,request_id=request_id,state=row[0],sha256=row[1],submitted_at=row[2])
+        if 'mission_intake_after' in tables:
+            binding=db.execute("""SELECT mission,predecessor,milestones,request_sha256 FROM mission_intake_after
+                WHERE project=? AND request_id=?""",(project,request_id)).fetchone()
+            if binding:
+                if binding[3]!=row[1]:
+                    raise ValueError('dependency binding has a different request digest')
+                result.update(mode='AFTER',mission=binding[0],predecessor=binding[1],all_of=json.loads(binding[2]))
+        return result
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ledger',type=Path)
     parser.add_argument('project')
     parser.add_argument('request_id',help='stable delivery ID; retries reuse it')
     parser.add_argument('--source',default='local-cli')
+    parser.add_argument('--status',action='store_true',help='read one receipt and dependencies without submission')
     args=parser.parse_args()
-    print(json.dumps(receive(Store(args.ledger),args.project,args.request_id,sys.stdin.read(),args.source)))
+    if args.status:
+        result=status(args.ledger,args.project,args.request_id)
+    else:
+        result=receive(Store(args.ledger),args.project,args.request_id,sys.stdin.read(),args.source)
+    print(json.dumps(result,ensure_ascii=False))

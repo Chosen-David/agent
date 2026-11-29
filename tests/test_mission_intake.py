@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from agent_runtime.core import Store
-from agent_runtime.mission_intake import receive, defer_after
+from agent_runtime.mission_intake import receive, defer_after, status
 
 
 class Intake(unittest.TestCase):
@@ -20,3 +20,11 @@ class Intake(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'cyclic'):
                 defer_after(Store(path),'p','two',second['sha256'],'2.0','2.1',['done'])
             self.assertEqual(receive(Store(path),'p','two','补充前置条件','host')['state'],'RECEIVED')
+            summary=status(path,'p','one')
+            self.assertNotIn('prompt',summary)
+            self.assertEqual(summary['all_of'],['acceptance','push'])
+            with self.assertRaises(KeyError):
+                status(path,'unrelated','one')
+            with self.assertRaises(FileNotFoundError):
+                status(path.parent/'missing','p','one')
+            self.assertFalse((path.parent/'missing').exists())
