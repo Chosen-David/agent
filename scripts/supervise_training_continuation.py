@@ -594,24 +594,28 @@ if __name__=='__main__':
     parser.add_argument('config',type=Path)
     parser.add_argument('--followup-adapter',type=Path,help='trusted executor; ensure_followup must be a short idempotent local submission and return None while pending')
     parser.add_argument('--guard',action='store_true',help='supervise serve with bounded process-crash recovery')
+    parser.add_argument('--service-state-dir',type=Path,help='existing host runtime directory for worker locks and crash receipts')
     args=parser.parse_args()
     folder=args.config.resolve().parent
+    state_dir=args.service_state_dir.resolve(strict=True) if args.service_state_dir else folder
     config=read(args.config)
     if args.guard:
         if args.mode!='serve':
             parser.error('--guard requires serve')
         command=[sys.executable,str(Path(__file__).resolve()),'serve',str(args.config.resolve())]
+        if args.service_state_dir:
+            command.extend(['--service-state-dir',str(state_dir)])
         if args.followup_adapter:
             command.extend(['--followup-adapter',str(args.followup_adapter.resolve(strict=True))])
         identity=sha([config['project'],config['mission'],config['supervisor'],config['attempt'],command])
-        code=guard_service(folder,identity,command,config['deadline_epoch'])
+        code=guard_service(state_dir,identity,command,config['deadline_epoch'])
         sys.exit(code if code>=0 else 128-code)
     host=TrainingHost(config,folder)
     if args.followup_adapter:
         host.followup_adapter = load_followup_adapter(args.followup_adapter)
     try:
         if args.mode=='serve':
-            with try_owner_lock(folder/'service-worker.lock') as owner:
+            with try_owner_lock(state_dir/'service-worker.lock') as owner:
                 if not owner:
                     sys.exit(os.EX_TEMPFAIL)
                 result = host.serve()
