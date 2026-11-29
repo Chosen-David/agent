@@ -10,7 +10,7 @@ sys.path.insert(0,str(ROOT))
 from agent_runtime.codex_host import AppServer,load_profile
 from agent_runtime.plan_review import sha
 from agent_runtime.native_opinion import prompt_packet
-from agent_runtime.research_workers import Admission,git
+from agent_runtime.research_workers import Admission,git,reserved_native_turn
 from agent_runtime.resource_governor import authorize
 from agent_runtime.mission_outcomes import start_fence
 
@@ -65,12 +65,10 @@ def main(inputs, output, arm):
         if not admission.reserve(worker,parent=None,project=project,cycle=output.name,mission=mission,
                                  tokens=reservation,budget=None,final_reserve=0):
             raise RuntimeError('existing invocation requires reconciliation')
-        sent=False
-        try:
+        permission = start_fence(admission.store,project,mission)
+        with reserved_native_turn(admission,identity,permission) as fence:
             manager = nullcontext(shared) if shared else closing(AppServer(profile['command'],ROOT,profile['timeout_seconds']))
             with manager as server:
-                sent=True
-                fence=start_fence(admission.store,project,mission)
                 if continuing:
                     _,result,receipt=server.continue_readonly(prompt,shape,effort='low',start_fence=fence)
                 else:
@@ -87,10 +85,6 @@ def main(inputs, output, arm):
             admission.settle(identity,delta['totalTokens'],outcome='released')
             receipts.append(delta)
             return result
-        except Exception:
-            if not sent:
-                admission.settle(identity,0,outcome='not_started')
-            raise
     if arm=='A':
         context=history
     elif arm=='B':

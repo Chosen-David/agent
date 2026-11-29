@@ -1,5 +1,5 @@
 """Inspect two host-assigned research worktrees before admitting parallel writes."""
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import argparse
 import hashlib
 import json
@@ -9,6 +9,26 @@ from pathlib import Path
 import subprocess
 from . import resource_governor
 from .mission_outcomes import start_fence
+
+
+@contextmanager
+def reserved_native_turn(admission, identity, start_permission):
+    """Release an unused claim only for failures before the transport may send."""
+    attempted = False
+
+    @contextmanager
+    def send_fence():
+        nonlocal attempted
+        with start_permission:
+            attempted = True
+            yield
+
+    try:
+        yield send_fence()
+    except Exception:
+        if not attempted:
+            admission.settle(identity,0,outcome='not_started')
+        raise
 
 
 def git(tree, *args):
