@@ -280,6 +280,14 @@ class TrainingHost:
             if intent:
                 try:
                     state=self.outbox.advance(intent,self)
+                    if state=='claimed':
+                        r=self.consumer.lookup_opinion_consumption(intent,self.spec())
+                        if r is None:
+                            raise ReviewSealError('claimed successor lacks an authenticated consumption receipt')
+                        def verify(key,session,contract,response):
+                            return self.consumer.verify_opinion_consumption(key,self.spec(),self.evidence(self.spec())['critic_review'],response)
+                        self.outbox.consume(intent,r['consumer_session'],r,verify)
+                        state='consumed'
                 except TrainingEndpointError as error:
                     self.outbox.record_incident(intent,self.c['supervisor'],reason=str(error),
                         recovery='Reconcile the pinned attempt and its failure evidence before planning recovery.',
@@ -295,13 +303,6 @@ class TrainingHost:
                     atomic_json(self.folder/'service.json',status)
                     return
                 status.update(intent=intent,state=state)
-                if state=='claimed':
-                    r=self.consumer.lookup_opinion_consumption(intent,self.spec())
-                    def verify(key,session,contract,response):
-                        return self.consumer.verify_opinion_consumption(key,self.spec(),self.evidence(self.spec())['critic_review'],response)
-                    self.outbox.consume(intent,r['consumer_session'],r,verify)
-                    state='consumed'
-                    status['state']=state
                 if state=='consumed':
                     response=self.consumer.lookup_opinion_consumption(intent,self.spec())
                     atomic_json(self.folder/'successor.json',dict(response=response,

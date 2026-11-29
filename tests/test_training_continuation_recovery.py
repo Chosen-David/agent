@@ -84,6 +84,26 @@ class SourceRecovery(unittest.TestCase):
                     with self.assertRaisesRegex(ReviewSealError, 'contract revision'):
                         host.reviewer()
 
+    def test_restarted_claimed_successor_requires_existing_receipt(self):
+        import time
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.c = dict(deadline_epoch=time.time()+10, supervisor='host', critic_worker='critic')
+            host.registered_intent = Mock(return_value='original')
+            host.outbox = Mock()
+            host.outbox.advance.return_value = 'claimed'
+            host.consumer = Mock()
+            host.consumer.lookup_opinion_consumption.return_value = None
+            host.spec = Mock(return_value={})
+            host.serve()
+            self.assertEqual(json.loads((host.folder/'service.json').read_text())['state'],
+                             'review-reconciliation-required')
+            host.outbox.record_incident.assert_called_once()
+            host.outbox.consume.assert_not_called()
+            host.consumer.ensure_opinion_consumption.assert_not_called()
+
     def test_waiting_service_checks_live_state_without_rebinding_each_poll(self):
         import time
         from unittest.mock import Mock
