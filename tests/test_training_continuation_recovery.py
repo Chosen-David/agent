@@ -133,7 +133,7 @@ class SourceRecovery(unittest.TestCase):
             host = TrainingHost.__new__(TrainingHost)
             host.folder = Path(tmp)
             host.scope = ('p','m')
-            host.c = dict(catalog=str(host.folder/'catalog'))
+            host.c = dict(catalog=str(host.folder/'catalog'),contract_approval=dict(id='ticket',sha256='a'*64))
             host.admission = Admission(Store(host.folder/'ledger'))
             store = host.admission.store
             authorize(store,*host.scope,'goal-driven','ticket')
@@ -158,6 +158,11 @@ class SourceRecovery(unittest.TestCase):
             plugin.write_text("raise AssertionError('changed adapter must never run')")
             with self.assertRaisesRegex(ValueError,'changed since selection'):
                 load_followup_adapter(plugin,digest)
+            catalog.record_verified_followup('foreign','another-mission','endpoint:foreign',
+                dict(next_task='compute',evidence=['raw'],disposition='adopt'),
+                contract=dict(project='p',revision=1,approval='ticket',contract_sha256='a'*64))
+            self.assertEqual(host.advance_verified_task('foreign',1),'awaiting-authorization')
+            self.assertFalse((host.folder/'foreign').exists())
             host.advance_verified_task('first',1)
             host.advance_verified_task('first',1)
             self.assertEqual(json.loads((host.folder/'followup-status.json').read_bytes())['state'],'completed')

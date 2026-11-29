@@ -334,12 +334,21 @@ class TrainingHost:
             state = dispatch_gate(db,self.scope,bound_revision=revision)
         if state is None:
             adapter = self.followup_adapter
+            def authorize(proposal):
+                approval = self.c['contract_approval']
+                expected = dict(project=self.scope[0],revision=revision,approval=approval['id'],
+                                contract_sha256=approval['sha256'])
+                if (proposal['task'] != key or proposal['mission'] != self.scope[1] or
+                        proposal.get('contract') != expected):
+                    return None
+                return adapter.authorize_followup(proposal)
+
             def submit(task,proposal,binding):
                 # Only a short, idempotent local submit/lookup runs under this fence.
                 # Adapters return None for pending work; verification runs outside it.
                 with start_fence(self.admission.store,*self.scope,bound_revision=revision):
                     return adapter.ensure_followup(task,proposal,binding)
-            fenced = SimpleNamespace(authorize_followup=adapter.authorize_followup,
+            fenced = SimpleNamespace(authorize_followup=authorize,
                                      ensure_followup=submit,verify_followup=adapter.verify_followup)
             handoff = ResearchHandoff(self.c['catalog'])
             with closing(handoff.db):
