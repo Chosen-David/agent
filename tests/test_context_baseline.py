@@ -22,6 +22,13 @@ class ContextBaselineTests(unittest.TestCase):
                 return summarize(root/'events', root/'rollout')
             self.assertEqual(read()['counted_inferences'], 1)
             self.assertEqual(read()['uncached_input_tokens'], 3)
+            emitted = [dict(type='item.completed', item=dict(type='command_execution',id=str(i),
+                            aggregated_output='测量')) for i in range(2)]
+            (root/'events').write_text('\n'.join(map(json.dumps,events[:2]+emitted+events[2:])))
+            profile = summarize(root/'events',root/'rollout',details=True)
+            self.assertEqual(len(profile['inferences']),1)
+            self.assertEqual(profile['command_outputs'][1]['identical_output_to'],'0')
+            self.assertEqual(profile['command_outputs'][0]['output_bytes'],6)
             identity['payload']['id'] = 'b'
             with self.assertRaisesRegex(ValueError, 'identity'):
                 read()
