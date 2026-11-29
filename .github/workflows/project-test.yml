@@ -25,6 +25,11 @@ jobs:
           --target "$GITHUB_WORKSPACE" --output "$RUNNER_TEMP/agent-project-checks"
       - name: Check managed admissions and serial compatibility
         run: python -m unittest tests.test_adaptive_slots tests.test_task_runtime tests.test_single_main
+      - name: Replay research completion, bounded remediation and consumer recovery
+        run: >-
+          python -B scripts/run_ci_tests.py
+          tests.test_training_supervisor tests.test_training_exit
+          tests.test_worker_settlement tests.test_research_handoff -v
       - name: Run workspace lifecycle and supervisor acceptance
         run: >-
           python -B scripts/project_test.py

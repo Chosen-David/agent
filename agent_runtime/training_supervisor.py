@@ -4,6 +4,7 @@ A trusted host supplies the intended request and review template at initial bind
 Reconciliation only reads training claims. It never launches or terminates a trainer.
 """
 import argparse
+import importlib.util
 import json
 from pathlib import Path
 import time
@@ -174,6 +175,22 @@ class TrainingSupervisor:
             return dict(result, state=state)
 
 
+def load_remediation(path):
+    """Only the host CLI may select executable remediation code."""
+    if path is None:
+        return None
+    source = path.resolve(strict=True)
+    spec = importlib.util.spec_from_file_location('trusted_training_remediation', source)
+    if spec is None or spec.loader is None:
+        raise ValueError('expected a Python remediation adapter')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    callback = getattr(module, 'remediate', None)
+    if not callable(callback):
+        raise ValueError('adapter requires remediate(predecessor, event_key)')
+    return callback
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('database', type=Path)
@@ -181,6 +198,8 @@ def main():
     for name in ('bind','rebind','tick','watch','follow-retry'):
         op = ops.add_parser(name)
         op.add_argument('task')
+        if name in ('watch', 'follow-retry'):
+            op.add_argument('--remediation-adapter', type=Path, help='trusted host adapter; must dispatch idempotently by event key')
         if name == 'watch':
             op.add_argument('--interval', type=int, default=20)
             op.add_argument('--retry-wait', type=int, default=300)
@@ -199,6 +218,7 @@ def main():
     args = cli.parse_args()
     if not args.database.is_file():
         cli.error('existing training claim registry required')
+    remediate = load_remediation(getattr(args, 'remediation_adapter', None))
     supervisor = TrainingSupervisor(args.database)
     try:
         if args.op == 'bind':
@@ -211,7 +231,7 @@ def main():
             print(json.dumps(dict(attempt=seq)))
         else:
             if args.op in ('tick', 'follow-retry'):
-                result = (supervisor.follow_retry(args.task) if args.op == 'follow-retry'
+                result = (supervisor.follow_retry(args.task, remediate=remediate) if args.op == 'follow-retry'
                           else supervisor.tick(args.task))
                 print(json.dumps(result), flush=True)
                 return 0 if result['state'] in ('waiting-attempt','review-enqueued') else 75
@@ -221,7 +241,7 @@ def main():
             retry_deadline = None
             previous_attempt = None
             while True:
-                result = supervisor.follow_retry(args.task)
+                result = supervisor.follow_retry(args.task, remediate=remediate)
                 print(json.dumps(result), flush=True)
                 if result['state'] == 'review-enqueued':
                     return 0

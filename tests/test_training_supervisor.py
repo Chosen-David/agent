@@ -100,6 +100,26 @@ class RetryTest(unittest.TestCase):
         spec = json.loads(restarted.db.execute('SELECT spec FROM research_reviews').fetchone()[0])
         self.assertEqual(Path(spec['evidence']).read_text(),'fixed')
 
+    def test_cli_consumer_delivers_failed_attempt_to_host(self):
+        expected, old = self.train('broken', 7, 'stable')
+        self.first(old, expected)
+        adapter = self.root / 'adapter.py'
+        receipt = self.root / 'receipt'
+        adapter.write_text("import json\nfrom pathlib import Path\n"
+                           "def remediate(previous, event):\n"
+                           f"    Path({str(receipt)!r}).write_text(json.dumps([previous,event]))\n")
+        command = [sys.executable, '-m', 'agent_runtime.training_supervisor',
+                   str(self.database), 'follow-retry', 'review', '--remediation-adapter', str(adapter)]
+        first = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(first.returncode, 75, first.stderr)
+        prior, event = json.loads(receipt.read_text())
+        self.assertEqual(prior, dict(task='review', claim=old[0], owner=old[1]))
+        self.assertTrue(event.startswith('training-remediation:'))
+        self.train('fixed', 0, 'stable', retry_of=prior)
+        receipt.unlink()
+        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.assertFalse(receipt.exists())
+
     def test_refuse_ambiguous_registered_successors(self):
         expected, old = self.train('broken', 7, 'stable')
         self.first(old, expected)
