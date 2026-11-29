@@ -197,3 +197,22 @@ class MissionGraphTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         with sqlite3.connect(registry) as db:
             self.assertEqual(db.execute('SELECT status,child FROM training_claims').fetchone(),('launch-failed',None))
+
+    def test_native_turn_fence_denies_charge_and_releases_before_rpc_reply(self):
+        from agent_runtime.codex_host import AppServer
+        from agent_runtime.mission_outcomes import start_fence,transition,MissionStartDenied
+        g=self.graph
+        server=object.__new__(AppServer)
+        server.sequence=0
+        sent=[]
+        server.send=sent.append
+        def receive():
+            transition(g,'CANCELLED',event='stop',basis=(1,0),expected_revision=0,
+                       report={'reason':'cancel while result pending'},verify=lambda *_:True)
+            return {'id':1,'result':'accepted before cancellation'}
+        server.next=receive
+        self.assertEqual(server.call('turn/start',{},start_fence=start_fence(g.store,'p','m')),
+                         'accepted before cancellation')
+        with self.assertRaises(MissionStartDenied):
+            server.call('turn/start',{},start_fence=start_fence(g.store,'p','m'))
+        self.assertEqual(len(sent),1)
