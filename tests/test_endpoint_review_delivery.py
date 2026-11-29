@@ -50,18 +50,26 @@ class EndpointDelivery(unittest.TestCase):
                         contract_revision=1,codex=child,project=scope[0],mission=scope[1],cycle='training',
                         primary='primary',budget=None,tokens=10,final_reserve=0,root=root,basis={},request={},objective='fixture')
                 self.assertEqual(result,0)
-                return dict(incident=incident,execution_id=critic['identity'],artifact=str(target))
+                raise ConnectionError('lost watchdog acknowledgement')
             sample = dict(event='completion_claim',goal_state='unfinished',external_block=False,
                           active_consumer=False,evidence_sha256=digest,mission=scope[1])
             watchdog = ResearchWatchdog(admission.store)
-            self.assertEqual(watchdog.observe(root,sample,dispatch=dispatch),'dispatched')
+            with self.assertRaisesRegex(ConnectionError,'lost watchdog'):
+                watchdog.observe(root,sample,dispatch=dispatch)
             restarted = ResearchWatchdog(Store(root/'ledger'))
-            self.assertEqual(restarted.observe(root,sample,dispatch=lambda *_:self.fail('duplicate critic')),'dispatched')
             host = TrainingHost.__new__(TrainingHost)
             host.admission = Admission(Store(root/'ledger'))
             host.scope = scope
             host.c = dict(critic_worker='critic',comparison=str(comparison),watchdog_project=str(root.resolve()))
             host.attempt_ref = dict(run_id='training',claim='job',owner='owner')
+            self.assertIsNone(host.reviewer())
+            with self.assertRaisesRegex(ValueError,'different watchdog incident'):
+                host.reconcile_review_dispatch('unrelated')
+            def duplicate(*args):
+                self.fail('duplicate critic')
+            self.assertEqual(restarted.observe(root,sample,dispatch=duplicate,
+                             reconcile=host.reconcile_review_dispatch),'dispatched')
+            self.assertEqual(restarted.observe(root,sample,dispatch=duplicate),'dispatched')
             self.assertEqual(host.reviewer()['critic_review'],review)
             target.write_text(json.dumps(dict(review,continuation_prompt='different')))
             with self.assertRaisesRegex(ReviewSealError,'digest'):

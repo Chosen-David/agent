@@ -179,7 +179,11 @@ class TrainingHost:
             # Keep the original claim and let the host record the reconciliation.
             raise ReviewSealError(f'independent critic evidence unavailable: {error}') from error
 
-    def _read_review(self):
+    def reconcile_review_dispatch(self, incident):
+        """Watchdog lookup for a completed critic whose delivery ACK was lost."""
+        return self._read_review(expected_incident=incident)
+
+    def _read_review(self, *, expected_incident=None):
         with self.admission.store.transaction() as db:
             row=db.execute('SELECT * FROM agent_claims WHERE identity=?',(self.c['critic_worker'],)).fetchone()
             if row is None or not row['released']:
@@ -199,6 +203,13 @@ class TrainingHost:
             data=Path(self.c['comparison']).read_bytes()
             if review['source_sha256']!=hashlib.sha256(data).hexdigest():
                 raise ValueError('critic reviewed a different comparison')
+            comparison=json.loads(data)
+            if (comparison['claim'],comparison['owner'])!=(self.attempt_ref['claim'],self.attempt_ref['owner']):
+                raise ValueError('comparison does not belong to this attempt')
+            if expected_incident is not None:
+                if review['incidence'] != expected_incident:
+                    raise ValueError('different watchdog incident in sealed review')
+                return dict(incident=expected_incident,execution_id=row['identity'],artifact=str(target))
             record=db.execute('SELECT role,receipt FROM research_dispatch WHERE project=? AND incident=?',
                               (self.c['watchdog_project'],review['incidence'])).fetchone()
             if record is None or not record['receipt']:
@@ -206,9 +217,6 @@ class TrainingHost:
             delivery=json.loads(record['receipt'])
             if record['role']!='critic' or delivery['execution_id']!=row['identity'] or Path(delivery['artifact'])!=target:
                 raise ValueError('incorrect critic execution receipt')
-        comparison=json.loads(data)
-        if (comparison['claim'],comparison['owner'])!=(self.attempt_ref['claim'],self.attempt_ref['owner']):
-            raise ValueError('comparison does not belong to this attempt')
         return dict(critic_review=review,endpoint_comparison=comparison)
 
     def wake_ready(self,contract):
