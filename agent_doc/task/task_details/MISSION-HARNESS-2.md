@@ -38,3 +38,15 @@ Date: 2026-11-29
 对一个真实 V5 归档决策点做 A–E 五组、每组三次恢复。D 使用同一只读原生线程的检索＋回答，E 在取证后使用新线程。15 份回答各通过 6 项冻结判据。A 完整证据包、B 显式模型摘要、C 复用既有接力产物的范围与历史生产成本差异见 protocol.md。没有从此单任务推断整体能力通过率或全 Mission 费用。通用 CLI 增加带快照摘要的按需取证；该入口的图节点作用域单独接受 CPU 回归测试。
 
 - CPU 全量回归（安装策略修订 f3385ba8，独立 Python 3.12 环境，PyMuPDF 1.26.6）：2408 项、跳过 34 项、347.660 秒，退出成功。日志 SHA-256 0f9685c601f20443ab3df29ebd458a52d3404880e426ac7437e5da8e336b51bb。随后添加的训练退出观察器单独通过两项注册表回归及独立复核，并已在 V4 原 claim 上部署；主机重启恢复和终点消费待验。
+
+## 2026-11-29 生产接力检查点
+
+Mission 为 IN_PROGRESS。V5 旧 Full SEA 的主 Session 正常退出，但原 Critic 回执缺少内容摘要。另一次恢复的核验结果保留独立身份。终点方向扫描随后通过原生 Critic、新主 Session 和任务账本完成意见交接；后续 CPU 残差分析由开发会话执行，独立复算了 32 条记录。此路径尚欠自动执行验收。
+
+当前生产验收使用新注册的四卡步长扩展扫描 `pion-terminal-length-extension-b6f2fefc943a`。它保留原 Pion step-1000 checkpoint 和长度 4 锚点。原主 Session `01a225c7-8adb-71b3-bdb5-b0684c26ef2a` 取得 Supervisor 许可后退出，作业独立完成并产出 120 条记录。接力 intent 为 `32c6b6fcfa2d7f2ebfedcd10cb387ee047ef9fa6f0b41f6807b5a2f3f02b2dd4`。恢复时应查询该 intent、原作业和 Critic 认领，下一次审查受滚动配额约束。V5 正式 Mission 为 `chosen-agent/V5-loss-and-research-continuation-20261129`；早期 44 条 inventory 有独立归档用途。
+
+V4 正式 Mission 为 `forge-universal/V4-Muon-performance`。200 步配对只支持单次配置比较；单步八卡 trace 的四个长间隙均已对齐到各 rank 的首个设备活动，32 条均为四字节清零。上层 CPU 调用栈仍未知。
+
+两个 Mission 的权威图均在宿主 `~/.local/share/chosen-agent-experiments/research.sqlite`，作业与消费后的提案在同目录 `catalog.sqlite`。V4/V5 人类投影和独立科研证据归 Forge 项目所有，分别由项目结果索引的 V4 性能 Mission 与 V5 自动接力条目导航。Harness 2.1 继续等待本阶段验收及验收版本的远端核验。
+
+开发版本 `8022aa57` 的 Python 3.12 全套测试运行 2441 项，跳过 34 项，其余通过，耗时 329.879 秒。原日志 SHA-256 为 `bc31e237d1c3408a5365f321e63d4ac14220af7e772ffd69eac862f98349801c`。独立审查确认 CPU 后续执行器的提交门禁覆盖授权中途发生的合同修订。有界监督期间可复查 pending 任务，监督进程死亡后仍需宿主恢复责任。生产自动执行尚待验证。
