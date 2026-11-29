@@ -39,7 +39,7 @@ class RegistryTests(unittest.TestCase):
         from agent_runtime.research_workers import Admission
         from agent_runtime.resource_governor import CONTRACT_FIELDS, authorize, record_contract
         from agent_runtime.mission_state import MissionGraph
-        from agent_runtime.mission_experiments import bind_experiment, observe_exit
+        from agent_runtime.mission_experiments import bind_experiment, late_exit_fixture, observe_exit
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             catalog = root/'catalog'
@@ -56,10 +56,23 @@ class RegistryTests(unittest.TestCase):
             graph.append('q','question','question',links={},basis=(1,0))
             bind_experiment(graph,catalog,node='trial',summary='trial',tests=['q'],basis=(1,1),claim='c',owner='owner')
             self.assertIsNone(observe_exit(graph,catalog,'trial'))
+            graph.append('paired','evidence','Original matched comparison.',links={'observed_in':['trial']},
+                         source='immutable:paired',basis=(1,2))
             with sqlite3.connect(catalog) as db:
                 db.execute("UPDATE training_claims SET status='awaiting-validation',rc=0")
-            self.assertEqual(observe_exit(graph,catalog,'trial'),3)
-            self.assertEqual(observe_exit(MissionGraph(Store(root/'ledger'),'p','m'),catalog,'trial'),3)
+            self.assertEqual(observe_exit(graph,catalog,'trial'),4)
+            fixture = late_exit_fixture(graph,'trial',4)
+            self.assertEqual(fixture['basis'],[1,4])
+            revised = dict.fromkeys(CONTRACT_FIELDS,'receipt')
+            revised['scope'] = 'amended research scope'
+            record_contract(store,'p','m',revised,expected_revision=1,approval='second',
+                            verify_approval=lambda *_:True)
+            graph.append('later','evidence','Later reanalysis.',links={'observed_in':['trial']},
+                         source='immutable:later',basis=(2,4))
+            restarted = MissionGraph(Store(root/'ledger'),'p','m')
+            self.assertEqual(observe_exit(restarted,catalog,'trial'),4)
+            self.assertEqual(late_exit_fixture(restarted,'trial',4),fixture)
+            self.assertEqual(fixture['nodes'][1]['id'],'paired')
             self.assertEqual(graph.snapshot()['outcome']['status'],'IN_PROGRESS')
 
 class FollowupRegistryView(unittest.TestCase):
