@@ -184,7 +184,11 @@ def evidence_index(packet):
         if node['kind']=='decision':
             for target in node['links'].get('about', ()):
                 latest_basis[target] = node['links'].get('based_on', ())
-    visible_evidence = set(packet.get('focus', ())).union(*latest_basis.values())
+    focus = set(packet.get('focus', ()))
+    visible_evidence = focus.union(*latest_basis.values())
+    for node in packet['nodes']:
+        if node['kind'] == 'decision' and node['id'] in focus:
+            visible_evidence.update(node['links'].get('based_on', ()))
     for node in packet['nodes']:
         entry = dict(id=node['id'],kind=node['kind'],links=node['links'])
         if (node['kind'] in ('decision','question') or node['links'].get('contradicts') or

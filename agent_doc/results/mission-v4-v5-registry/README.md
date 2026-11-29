@@ -13,3 +13,5 @@ To reconstruct the inventory from the currently available registry, set PYTHONPA
 ## Independent verification
 
 Independent read-only review recomputed the request hashes and checked claim, owner, run ID, host, PID and exit code against the host catalog. All 44 references and both HTML/packet identities matched. V4 contained 31 awaiting-validation and three failed attempts. V5 contained nine awaiting-validation and one running attempt. The older deep-20261128/writeback-budget.json V4-family attempt falls outside the Persistent V4.1 trajectory filter. Acceptance is usable-with-scope for registry inventory and view consistency only.
+
+V4 revision 33 executor context ablation, focus `host-stack-profile-admission`, baseline `cb66fcee`. Deferring historical decision summaries preserved all 33 catalog IDs and reduced the serialized session index from 9,194 to 9,007 UTF-8 bytes. Independent replay found that the omitted `v4-fairness-audit` summary carried the four-card comparison requirement. The default retains decision summaries. This CPU measurement contains no model usage or decision-quality trial.
