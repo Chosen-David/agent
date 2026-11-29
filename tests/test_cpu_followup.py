@@ -125,3 +125,27 @@ with patch('agent_runtime.cpu_followup.subprocess.Popen',side_effect=lambda *a,*
             path.write_text(json.dumps(dict(policy,timeout=1000)))
             with self.assertRaisesRegex(ValueError,'changed'):
                 load_followup_adapter(path,pin)
+
+    def test_changed_input_blocks_launch_and_changed_during_run_blocks_acceptance(self):
+        for change_before in (True,False):
+            with self.subTest(change_before=change_before), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                raw = root/'input.json'
+                raw.write_text('42')
+                script = root/'worker.py'
+                script.write_text(f"from pathlib import Path\np=Path({str(raw)!r})\nprint(p.read_text())\np.write_text('43')")
+                proposal = dict(task='calculate')
+                a = CPUReproduction(root,proposal,script,digest(script.read_bytes()),digest(canonical(42)),10,
+                                    input_sha256={str(raw):digest(raw.read_bytes())})
+                if change_before:
+                    raw.write_text('44')
+                binding = a.authorize_followup(proposal)
+                for _ in range(100):
+                    receipt = a.ensure_followup('calculate',proposal,binding)
+                    if receipt is not None:
+                        break
+                    time.sleep(.05)
+                self.assertIsNotNone(receipt)
+                self.assertIn('input digest mismatch',receipt['error'])
+                self.assertEqual('producer_pid' in receipt,not change_before)
+                self.assertFalse(a.verify_followup('calculate',proposal,binding,receipt))

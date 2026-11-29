@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -23,7 +24,7 @@ def canonical(value):
 
 
 class CPUReproduction:
-    def __init__(self, directory, proposal, script, script_sha256, result_sha256, timeout):
+    def __init__(self, directory, proposal, script, script_sha256, result_sha256, timeout, input_sha256=None):
         self.directory = Path(directory).resolve(strict=True)
         self.proposal_digest = digest(canonical(proposal))
         self.script = Path(script).resolve(strict=True)
@@ -32,6 +33,13 @@ class CPUReproduction:
         self.binding = dict(proposal_sha256=self.proposal_digest, script=str(self.script),
                             script_sha256=script_sha256, expected_json_sha256=result_sha256,
                             timeout_seconds=timeout, output=str(self.directory))
+        if input_sha256 is not None:
+            if not isinstance(input_sha256,dict) or not all(
+                    isinstance(path,str) and Path(path).is_absolute() and
+                    isinstance(checksum,str) and re.fullmatch('[0-9a-f]{64}',checksum)
+                    for path,checksum in input_sha256.items()):
+                raise ValueError('CPU inputs require absolute paths and SHA-256 digests')
+            self.binding['input_sha256'] = dict(input_sha256)
 
     def authorize_followup(self, proposal):
         if digest(canonical(proposal)) == self.proposal_digest:
@@ -95,6 +103,7 @@ def run_producer(target, binding, status):
     source = script.read_bytes()
     if digest(source) != binding['script_sha256']:
         raise ValueError('producer changed since approval')
+    verify_inputs(binding)
     # Execute the checked bytes while retaining __file__ for source-relative inputs.
     runner = "import sys;p=sys.argv[1];exec(compile(sys.stdin.buffer.read(),p,'exec'),{'__name__':'__main__','__file__':p})"
     with (target/'result.json').open('xb') as output, (target/'stderr').open('xb') as errors:
@@ -108,7 +117,16 @@ def run_producer(target, binding, status):
                 child.communicate()
             status['returncode'] = child.returncode
     if status['returncode']==0:
+        verify_inputs(binding)
         status['json_sha256'] = digest(canonical(json.loads((target/'result.json').read_bytes())))
+
+
+def verify_inputs(binding):
+    for path, expected in binding.get('input_sha256',{}).items():
+        with open(path,'rb') as stream:
+            observed = hashlib.file_digest(stream,'sha256').hexdigest()
+        if observed != expected:
+            raise ValueError('CPU input digest mismatch: '+path)
 
 
 if __name__=='__main__':
