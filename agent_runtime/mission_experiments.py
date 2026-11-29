@@ -128,6 +128,24 @@ def observe_exit(graph, database, node):
                         basis=snapshot['basis'], source=source)
 
 
+def late_exit_fixture(graph, node, revision):
+    """Project only immutable graph events needed to replay this exit's index ordering."""
+    snapshot = graph.snapshot()
+    nodes = {item['id']: item for item in snapshot['nodes'] if item['revision'] <= revision}
+    experiment = nodes[node]
+    exit_event = nodes[exit_observation_id(experiment['source'])]
+    if exit_event['revision'] != revision or exit_event['links'] != {'observed_in':[node]}:
+        raise ValueError('exit event differs from observer receipt')
+    prior = [item for item in nodes.values() if item['kind'] == 'evidence'
+             and item['revision'] < revision and node in item['links'].get('observed_in', ())]
+    if not prior:
+        return None
+    latest = max(prior, key=lambda item:item['revision'])
+    return dict(schema='focused-exit-replay-input/v1', project=graph.scope[0], mission=graph.scope[1],
+                basis=[exit_event['contract_revision'],revision], focus=[node],
+                nodes=[experiment,latest,exit_event])
+
+
 if __name__ == '__main__':
     import argparse
     import time
@@ -137,6 +155,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Observe an existing bound attempt and persist its exit in the research graph.')
     for arg in ('ledger', 'catalog', 'project', 'mission', 'node'):
         parser.add_argument(arg)
+    parser.add_argument('--late-exit-fixture-dir', type=Path,
+                        help='existing directory for scoped CPU replay inputs when evidence predates exit')
     args = parser.parse_args()
     ledger = Path(args.ledger).resolve(strict=True)
     graph = MissionGraph(Store(ledger), args.project, args.mission)
@@ -148,6 +168,14 @@ if __name__ == '__main__':
                 raise
         else:
             if revision is not None:
-                print(json.dumps(dict(node=args.node, revision=revision)), flush=True)
+                receipt = dict(node=args.node, revision=revision)
+                if args.late_exit_fixture_dir:
+                    from .documents import atomic_json
+                    fixture = late_exit_fixture(graph,args.node,revision)
+                    if fixture is not None:
+                        target = args.late_exit_fixture_dir / (fingerprint(fixture)+'.json')
+                        atomic_json(target,fixture)
+                        receipt['replay_input'] = str(target)
+                print(json.dumps(receipt), flush=True)
                 break
         time.sleep(30)
