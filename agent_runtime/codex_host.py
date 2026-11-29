@@ -247,6 +247,14 @@ class AppServer:
         start = self.call('thread/start', params)
         if start['model'] != model or start['sandbox']['type'] != 'readOnly':
             raise ValueError('server did not honor model/read-only sandbox')
+        self._readonly_thread = start
+        return self.continue_readonly(prompt,schema,effort=effort,start_fence=start_fence)
+
+    def continue_readonly(self, prompt, schema, *, effort='low', start_fence=None):
+        """Continue only the read-only thread created by this AppServer instance."""
+        start = getattr(self,'_readonly_thread',None)
+        if start is None:
+            raise ValueError('no bound read-only thread')
         thread = start['thread']['id']
         turn_request = {'threadId': thread, 'input': [{'type':'text','text':prompt}],
                         'outputSchema':schema, 'effort':effort}
