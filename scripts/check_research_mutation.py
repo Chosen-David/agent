@@ -7,6 +7,9 @@ from tempfile import TemporaryDirectory
 
 
 CASES = [
+    ('research_handoff','test_research_handoff',
+     'OpinionDeliveryTests.test_crash_before_primary_creation_can_use_host_atomic_ensure',
+     'if response is None and callable(ensure):', 'if False:', 'awaiting-opinion-receipt'),
     ('research_watchdog', 'test_research_watchdog',
      'LivenessTests.test_ambiguous_submission_recovers_original_execution',
      'receipt = reconcile(key) if reconcile else None', 'receipt = None', 'reconcile-dispatch'),

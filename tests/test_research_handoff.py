@@ -191,3 +191,10 @@ class OpinionDeliveryTests(unittest.TestCase):
             self.assertEqual(h.advance('critic',host),'repair')
             self.assertEqual(h.advance('critic',host),'repair')
             self.assertEqual(host.calls,1)
+            # Simulate an earlier schema with a verified receipt but no task registry.
+            with h.db:
+                h.db.execute('DROP TABLE research_followup_tasks')
+            upgraded=ResearchHandoff(h.path)
+            self.addCleanup(upgraded.db.close)
+            followup=upgraded.db.execute('SELECT task,mission,instruction,state FROM research_followup_tasks').fetchone()
+            self.assertEqual(tuple(followup),(key,'V5','compare equal steps','proposed'))

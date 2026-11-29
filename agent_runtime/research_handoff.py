@@ -30,6 +30,11 @@ class ResearchHandoff:
           task TEXT PRIMARY KEY, mission TEXT NOT NULL, review TEXT NOT NULL UNIQUE,
           instruction TEXT NOT NULL, evidence TEXT NOT NULL, disposition TEXT NOT NULL,
           state TEXT NOT NULL);
+        INSERT INTO research_followup_tasks(task,mission,review,instruction,evidence,disposition,state)
+          SELECT intent,json_extract(receipt,'$.mission'),task,json_extract(receipt,'$.next_task'),
+                 json_extract(receipt,'$.evidence'),json_extract(receipt,'$.disposition'),'proposed'
+          FROM research_opinion_consumption AS c WHERE receipt IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM research_followup_tasks AS f WHERE f.task=c.intent);
         CREATE TABLE IF NOT EXISTS research_services(
           pool TEXT PRIMARY KEY, heartbeat REAL, available INTEGER, reason TEXT);
         """)
