@@ -26,7 +26,7 @@ from agent_runtime.mission_continuation import Continuations
 from agent_runtime.mission_experiments import bind_experiment,read_attempt,registry_view
 from agent_runtime.mission_outcomes import MissionStartDenied, dispatch_gate, start_fence
 from agent_runtime.mission_state import MissionGraph
-from agent_runtime.mission_views import compile_packet, read_view_snapshot, session_input
+from agent_runtime.mission_views import compile_packet, evidence_index, read_view_snapshot, session_input
 from agent_runtime.native_opinion import NativeOpinionConsumer
 from agent_runtime.plan_review import sha
 from agent_runtime.research_handoff import ResearchHandoff
@@ -37,6 +37,19 @@ from agent_runtime.resource_governor import record_contract
 
 def read(path):
     return json.loads(Path(path).read_text())
+
+
+def source_context(packet, mode):
+    if mode == 'full':
+        return session_input(packet)
+    if mode != 'focused-index':
+        raise ValueError('unknown source context mode')
+    index = evidence_index(packet)
+    focus = set(packet['focus'])
+    index['focused_nodes'] = [node for node in packet['nodes'] if node['id'] in focus]
+    index['experiment_observations'] = {key:value for key,value in packet.get('experiment_observations',{}).items()
+                                        if key in focus}
+    return session_input(index)
 
 
 def process_identity(pid):
@@ -167,6 +180,8 @@ class TrainingHost:
                     snapshot = read_view_snapshot(db, self.graph)
                 snapshot.update(registry_view(snapshot,c['catalog']))
                 packet = compile_packet(snapshot, focus=[node], role='primary')
+                mode=c.get('source_context','full')
+                context_text=source_context(packet,mode)
                 prompt=('You are assessing a possible handoff for the focused external training attempt. '
                         'The original producer owns this job. Inspect the mission constraints, open questions '
                         'and evidence. Choose continue if there is useful immediate work in scope, and describe '
@@ -174,7 +189,7 @@ class TrainingHost:
                         'in that case identify the next CPU-only decision and the evidence it needs. '
                         'Preserve open work and do not launch another job. In contract_field_refs each key has '
                         'the exact contract value of the named field. contract_list_refs maps a list field and '
-                        'zero-based position to the field containing its exact item.\n'+session_input(packet))
+                        'zero-based position to the field containing its exact item.\n'+context_text)
                 sent=True
                 identity,answer,receipt=server.run(c['model'],prompt,schema,ROOT,
                     start_fence=start_fence(self.admission.store,*self.scope,bound_revision=revision))
@@ -184,7 +199,9 @@ class TrainingHost:
                 source=identity['context_id']
                 source_record = dict(native=receipt,answer=answer,process=process_identity(server.process.pid),
                                      context=dict(basis=packet['basis'], state_sha256=packet['state_sha256'],
-                                                  role=packet['role'], focus=packet['focus']))
+                                                  role=packet['role'], focus=packet['focus'],mode=mode,
+                                                  input_bytes=len(context_text.encode()),
+                                                  input_sha256=hashlib.sha256(context_text.encode()).hexdigest()))
                 if answer['action'].strip().lower()!='retire':
                     atomic_json(self.folder/'source.json', source_record)
                     raise RuntimeError('source declined physical retirement')
