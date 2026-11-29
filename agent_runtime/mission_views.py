@@ -8,6 +8,33 @@ def _encoded(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
 
+def read_view_snapshot(db, graph):
+    """Read scientific state and the handoff registry in one caller-owned snapshot."""
+    snapshot = graph.read_snapshot(db)
+    tables = {r[0] for r in db.execute("""SELECT name FROM sqlite_master WHERE name IN
+        ('mission_continuations','mission_continuation_incidents')""")}
+    if 'mission_continuations' not in tables:
+        return snapshot
+    incidents = {}
+    if 'mission_continuation_incidents' in tables:
+        for intent, stage, at, detail in db.execute("""SELECT i.intent,i.stage,i.at,i.detail
+                FROM mission_continuation_incidents i JOIN mission_continuations c ON i.intent=c.intent
+                WHERE c.project=? AND c.mission=? ORDER BY i.rowid""", graph.scope):
+            incidents.setdefault(intent, []).append(dict(stage=stage,at=at,**json.loads(detail)))
+    handoffs = []
+    for intent, source, state, supervisor, session, packed in db.execute("""
+            SELECT intent,source,state,supervisor,session,contract FROM mission_continuations
+            WHERE project=? AND mission=? ORDER BY rowid""", graph.scope):
+        contract = json.loads(packed)
+        handoffs.append(dict(intent=intent,source=source,state=state,supervisor=supervisor,
+                             successor=session,basis=contract['basis'],nodes=contract['nodes'],
+                             wake_condition=contract['wake_condition'],next_task=contract['next_task'],
+                             incidents=incidents.get(intent,[])))
+    if handoffs:
+        snapshot['continuations'] = handoffs
+    return snapshot
+
+
 def compile_packet(snapshot, *, focus, role):
     if role not in {'primary', 'executor', 'critic'}:
         raise ValueError('unknown mission role')
@@ -49,6 +76,10 @@ def compile_packet(snapshot, *, focus, role):
     experiments = snapshot.get('experiment_observations', {})
     if experiments:
         packet['experiment_observations'] = {k:v for k,v in experiments.items() if k in selected}
+    active = [h for h in snapshot.get('continuations', []) if h['state'] != 'consumed'
+              and (not focus or selected.intersection(h['nodes']))]
+    if active:
+        packet['continuations'] = active
     if 'outcome' in snapshot:
         packet['outcome'] = snapshot['outcome']
     decisions = snapshot.get('decision_history', [])
@@ -125,6 +156,8 @@ def render_human(snapshot, state_hash):
                                 f"{status}<p>{escape(n['source'] or '')} {escape(n['action'] or '')}</p>"))
     decision_view = ''.join(details(entry['status']+' · '+entry['event'],
                                     '<pre>'+escape(_encoded(entry['report']))+'</pre>') for entry in decisions)
+    handoffs = ''.join(details(h['state']+' · '+h['source'], '<pre>'+escape(
+        json.dumps(h, ensure_ascii=False, indent=2))+'</pre>') for h in snapshot.get('continuations', []))
     title = escape(snapshot['mission'])
     document = f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
@@ -133,7 +166,7 @@ summary{{cursor:pointer;font-weight:600}}details{{border-top:1px solid #bdcbc7;p
 dt{{font-weight:600}}dd{{margin:0 0 .5rem}}footer{{overflow-wrap:anywhere}}</style>
 <main><h1>{title}</h1><p>{escape(snapshot.get('outcome', {}).get('status','IN_PROGRESS'))}</p>{details('Mission contract','<dl>'+contract+'</dl>')}
 <h2>Research frontier</h2><p>{escape(', '.join(snapshot['frontier']))}</p>
-<h2>Research graph</h2>{''.join(articles)}{details('Decision history',decision_view) if decisions else ''}</main>
+<h2>Research graph</h2>{''.join(articles)}{details('Session handoffs',handoffs) if handoffs else ''}{details('Decision history',decision_view) if decisions else ''}</main>
 <footer>State revision {escape(snapshot['basis'])} · SHA-256 {state_hash}</footer></html>"""
     return document
 
@@ -165,7 +198,7 @@ def main():
     uri = args.database.resolve(strict=True).as_uri() + '?mode=ro'
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.execute('BEGIN')
-        snapshot = MissionGraph(None, args.project, args.mission).read_snapshot(db)
+        snapshot = read_view_snapshot(db, MissionGraph(None, args.project, args.mission))
     if args.training_registry:
         from .mission_experiments import reconcile
         snapshot['experiment_observations'] = reconcile(snapshot, args.training_registry)
