@@ -658,6 +658,18 @@ class TrainingHost:
                 if intent:
                     self.outbox.arm(intent,self.c['supervisor'])
             if not intent:
+                source_path = self.folder/'source.json'
+                if source_path.exists():
+                    record = read(source_path)
+                    answer, native = record['answer'], record['native']
+                    if (answer.get('action') == 'continue' and native.get('status') == 'completed'
+                            and native.get('response_sha256') == sha(answer)
+                            and self.source_stopped(native['identity']['context_id'])):
+                        status.update(state='source-reconciliation-required',
+                                      source=native['identity']['context_id'],decision='continue',
+                                      next_task=answer['next_task'],reason=answer['reason'])
+                        atomic_json(self.folder/'service.json',status)
+                        return
                 error_path = self.folder/'source-error.json'
                 if error_path.exists():
                     status.update(state='source-reconciliation-required', error=read(error_path))

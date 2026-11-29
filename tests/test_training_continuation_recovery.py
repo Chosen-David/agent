@@ -292,6 +292,29 @@ class SourceRecovery(unittest.TestCase):
             self.assertIsNone(host.outbox.retirement_receipt('s', intent))
             self.assertEqual(host.outbox.advance(intent, None), 'prepared')
 
+    def test_service_recovers_continue_decision_when_source_error_file_is_lost(self):
+        import time
+        from agent_runtime.plan_review import sha
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.scope = ('p','m')
+            host.admission = Admission(Store(host.folder/'state'))
+            host.outbox = Continuations(host.admission.store,*host.scope)
+            host.c = dict(deadline_epoch=time.time()+10)
+            answer = dict(action='continue',next_task='compare the baseline',reason='evidence is available')
+            record = dict(native=dict(identity=dict(context_id='original'),status='completed',
+                                      response_sha256=sha(answer)),answer=answer,
+                          process=dict(pid=42,start_ticks='1',boot='previous'))
+            (host.folder/'source.json').write_text(json.dumps(record))
+            with patch.object(host.outbox,'arm',side_effect=AssertionError), patch(
+                    'scripts.supervise_training_continuation.process_identity',return_value=None), patch(
+                    'scripts.supervise_training_continuation.time.sleep',side_effect=AssertionError):
+                host.serve()
+            status = json.loads((host.folder/'service.json').read_bytes())
+            self.assertEqual((status['state'],status['source'],status['decision'],status['next_task']),
+                             ('source-reconciliation-required','original','continue','compare the baseline'))
+
     def test_service_surfaces_source_failure_without_spinning_or_dispatch(self):
         import time
         with tempfile.TemporaryDirectory() as tmp:
