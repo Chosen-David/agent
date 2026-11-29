@@ -277,7 +277,7 @@ class TrainingHost:
             raise TrainingEndpointError('endpoint evidence belongs to a different attempt')
         digest = hashlib.sha256(raw).hexdigest()
         revision = c.get('existing_contract_revision',1)
-        self.approved_contract(revision)
+        approved = self.approved_contract(revision)
         # Prior releases used a project-wide watchdog key. A valid delivered
         # receipt is authoritative across that namespace transition.
         if self.reviewer() is not None:
@@ -292,11 +292,16 @@ class TrainingHost:
             target = Path(worker['output'])/'review.json'
             request = dict(comparison=str(path),source_sha256=digest,incidence=incident,
                            output=str(target),required_fields=['limitations','continuation_prompt'])
+            request['contract'] = {field: approved[field] for field in
+                                   ('acceptance','baselines','allowed_negative_results','experiment_protocol')}
+            request['contract_source'] = dict(database=str(self.admission.store.path),
+                table='mission_contract_versions',project=self.scope[0],mission=self.scope[1],
+                revision=revision,sha256=c['contract_approval']['sha256'])
             outcome = run_endpoint_review(self.admission,worker,incident=incident,comparison_sha256=digest,
                 contract_revision=revision,codex=launch['codex'],project=self.scope[0],mission=self.scope[1],
                 cycle=self.attempt_ref['run_id'],primary=launch['primary'],budget=None,tokens=launch['reservation'],
                 final_reserve=0,root=Path(worker['worktree']),basis={'input_version':digest,'artifacts':[]},
-                request={},objective=launch['objective']+'\n'+json.dumps(request))
+                request={},objective=launch['objective']+'\n'+session_input(request))
             if outcome:
                 raise RuntimeError('endpoint critic did not finish successfully')
             return self.reconcile_review_dispatch(incident)
