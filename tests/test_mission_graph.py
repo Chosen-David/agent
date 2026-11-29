@@ -172,3 +172,28 @@ class MissionGraphTests(unittest.TestCase):
                 check(db,'p','m',1,0)
             digest=db.execute('SELECT verified_digest FROM mission_outcomes').fetchone()[0]
             self.assertEqual(len(digest),64)
+
+    def test_training_cancelled_after_reuse_lookup_does_not_start_child(self):
+        from unittest.mock import patch
+        import sqlite3
+        import sys
+        from types import SimpleNamespace
+        from agent_runtime.training_claim import execute
+        from agent_runtime.mission_outcomes import transition
+        graph=self.graph
+        registry=self.path.with_name('catalog')
+        marker=self.path.with_name('started')
+        request=dict(family='f',trajectory='t',purpose='test',goal='end',mode='NEW_TRAIN',
+                     scientific_context={'scope':'cancel during launch'},evidence_gap='CPU test',
+                     mission_binding=dict(project='p',mission='m',revision=1))
+        adapter=SimpleNamespace(training_mission=lambda req:(graph.store,'p','m',1))
+        def cancel(*args,**kwargs):
+            transition(graph,'CANCELLED',event='stop',basis=(1,0),expected_revision=0,
+                       report={'reason':'human cancellation'},verify=lambda *_:True)
+            return []
+        with patch('agent_runtime.training_claim.ExperimentCatalog.find',side_effect=cancel):
+            with self.assertRaisesRegex(PermissionError,'CANCELLED'):
+                execute(registry,request,[sys.executable,'-c','from pathlib import Path; import sys; Path(sys.argv[1]).touch()',str(marker)],adapter=adapter)
+        self.assertFalse(marker.exists())
+        with sqlite3.connect(registry) as db:
+            self.assertEqual(db.execute('SELECT status,child FROM training_claims').fetchone(),('launch-failed',None))

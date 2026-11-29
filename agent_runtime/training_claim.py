@@ -1,4 +1,5 @@
 """Durable single-flight launch for an explicitly bound training request."""
+from contextlib import nullcontext
 import argparse
 import importlib.util
 import json
@@ -22,6 +23,22 @@ def execute(database, request, command, *, adapter=None):
     for field in ('family', 'trajectory', 'purpose', 'goal', 'mode'):
         if not isinstance(request.get(field), str) or not request[field].strip():
             raise ValueError('missing request field ' + field)
+    # The trusted launcher chooses the ledger and scope; payloads cannot name
+    # files or executable policy adapters to authorize their own launch.
+    resolve = getattr(adapter,'training_mission',None)
+    binding = resolve(request) if callable(resolve) else None
+    if 'mission_binding' in request and binding is None:
+        raise PermissionError('mission-bound training requires a host binding')
+    if binding is not None:
+        from .mission_outcomes import start_fence
+        store,project,mission,revision = binding
+        if type(revision) is not int or revision < 1:
+            raise ValueError('host must pin a contract revision')
+        if request.get('mission_binding',dict(project=project,mission=mission,revision=revision)) != dict(
+                project=project,mission=mission,revision=revision):
+            raise PermissionError('training request differs from host mission')
+        with start_fence(store,project,mission,bound_revision=revision):
+            pass
     mode = request['mode']
     if mode not in ('NEW_TRAIN','RESUME','RERUN_REPLICATE','RERUN_REPLACE','DIAGNOSTIC_ONLY'):
         raise ValueError('unsupported launch mode')
@@ -162,7 +179,9 @@ def execute(database, request, command, *, adapter=None):
                 profile_dir=Path(budget['physical_output']) / ('profile-'+key)
                 command=[sys.executable,'-m','agent_runtime.profile_checkpoint',*options,
                          str(database),str(profile_dir),'--',*command]
-            child = subprocess.Popen(command)
+            fence = start_fence(store,project,mission,bound_revision=revision) if binding is not None else nullcontext()
+            with fence:
+                child = subprocess.Popen(command)
         except OSError:
             with db:
                 db.execute("UPDATE training_claims SET status='launch-failed' WHERE claim=? AND owner=?",(key,owner))

@@ -1,10 +1,12 @@
 """Inspect two host-assigned research worktrees before admitting parallel writes."""
+from contextlib import nullcontext
 import argparse
 import json
 import shutil
 from pathlib import Path
 import subprocess
 from . import resource_governor
+from .mission_outcomes import start_fence
 
 
 def git(tree, *args):
@@ -176,7 +178,9 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
     try:
         output.mkdir(parents=True, exist_ok=True)
         with event_path.open('x') as events:
-            process = subprocess.Popen(argv, stdin=subprocess.PIPE, text=True, stdout=events, cwd=tree)
+            fence = start_fence(admission.store,project,mission) if mission else nullcontext()
+            with fence:
+                process = subprocess.Popen(argv, stdin=subprocess.PIPE, text=True, stdout=events, cwd=tree)
     except OSError:
         if process is None:
             admission.settle(identity, 0, outcome='not_started')

@@ -1,4 +1,5 @@
 """Host-adjudicated mission status, independent of task queue and worker lifecycle."""
+from contextlib import contextmanager
 import json
 
 from .plan_review import sha
@@ -64,6 +65,24 @@ def dispatch_gate(db, scope, *, bound_revision=None):
         if status != 'IN_PROGRESS':
             return status
     return None
+
+
+class MissionStartDenied(PermissionError):
+    """No native start was sent through this fence."""
+
+
+@contextmanager
+def start_fence(store, project, mission, *, bound_revision=None):
+    """Serialize the short native process creation with mission state changes.
+
+    Release immediately after spawn. Never wait for a child, poll an API, or
+    open a second transaction on this store while holding the fence.
+    """
+    with store.transaction() as db:
+        gate=dispatch_gate(db,(project,mission),bound_revision=bound_revision)
+        if gate:
+            raise MissionStartDenied('mission start denied: '+gate)
+        yield
 
 
 def transition(graph, status, *, event, basis, expected_revision, report, verify):

@@ -213,10 +213,15 @@ class AppServer:
             raise ValueError('unexpected app-server approval/tool request')
         return item
 
-    def call(self, method, params):
+    def call(self, method, params, *, start_fence=None):
         self.sequence += 1
         number = self.sequence
-        self.send({'id': number, 'method': method, 'params': params})
+        frame = {'id': number, 'method': method, 'params': params}
+        if start_fence is None:
+            self.send(frame)
+        else:
+            with start_fence:
+                self.send(frame)
         while True:
             item = self.next()
             if item.get('id') == number:
@@ -224,7 +229,7 @@ class AppServer:
                     raise ValueError('Codex RPC error: ' + str(item['error']))
                 return item['result']
 
-    def run(self, model, prompt, schema, cwd, *, effort='low', provider=None):
+    def run(self, model, prompt, schema, cwd, *, effort='low', provider=None, start_fence=None):
         params = {
             'model': model, 'cwd': str(cwd), 'ephemeral': True,
             'approvalPolicy': 'never', 'sandbox': 'read-only',
@@ -243,8 +248,12 @@ class AppServer:
         if start['model'] != model or start['sandbox']['type'] != 'readOnly':
             raise ValueError('server did not honor model/read-only sandbox')
         thread = start['thread']['id']
-        turn = self.call('turn/start', {'threadId': thread,
-            'input': [{'type': 'text', 'text': prompt}], 'outputSchema': schema, 'effort': effort})['turn']['id']
+        turn_request = {'threadId': thread, 'input': [{'type':'text','text':prompt}],
+                        'outputSchema':schema, 'effort':effort}
+        if start_fence is None:
+            turn = self.call('turn/start', turn_request)['turn']['id']
+        else:
+            turn = self.call('turn/start', turn_request, start_fence=start_fence)['turn']['id']
         identity = _identity({'model_id': start['model'], 'provider_id': start['modelProvider'],
             'context_id': thread, 'invocation_id': turn, 'host_source': 'codex-app-server'}, model_required=True)
         text, usage = [], None

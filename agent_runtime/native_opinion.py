@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .codex_host import AppServer
 from .plan_review import sha
+from .mission_outcomes import MissionStartDenied, start_fence
 
 
 SCHEMA = {
@@ -66,9 +67,10 @@ class NativeOpinionConsumer:
                 started = True
                 properties = dict(SCHEMA['properties'], evidence={
                     'type':'array','items':{'type':'string','enum':sorted(packet['evidence'])}})
-                identity, response, native = server.run(self.model,prompt,dict(SCHEMA,properties=properties),self.tree)
-        except Exception:
-            if not started:
+                identity, response, native = server.run(self.model,prompt,dict(SCHEMA,properties=properties),self.tree,
+                    start_fence=start_fence(self.admission.store,self.project,self.mission))
+        except Exception as error:
+            if not started or isinstance(error,MissionStartDenied):
                 self.admission.settle(worker['identity'],0,outcome='not_started')
             raise
         delivered = dict(response,intent=key,mission=self.mission,consumer_session=identity['context_id'])
