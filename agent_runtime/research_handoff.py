@@ -103,6 +103,38 @@ class ResearchHandoff:
                 actions[task]='blocked-backend'
         return actions
 
+    def poll_opinions(self, mission, host):
+        """Discover durable advisory verdicts with no acknowledged primary consumer.
+
+        The supervising service calls this independently of any live model session.
+        Scientific downstream resumption remains the review owner's responsibility.
+        """
+        if not isinstance(mission,str) or not mission.strip():
+            raise ValueError('poll requires an explicit mission')
+        tasks = self.db.execute("""SELECT r.task FROM research_reviews AS r
+            LEFT JOIN research_opinion_consumption AS c ON c.task=r.task
+            WHERE json_extract(r.spec,'$.opinion_mission')=?
+            AND r.state IN ('passed','rejected','repair') AND c.receipt IS NULL
+            ORDER BY r.created,r.task""", (mission,)).fetchall()
+        outcomes = {}
+        for (task,) in tasks:
+            with self.lock(task) as owned:
+                if not owned:
+                    outcomes[task] = 'busy'
+                    continue
+                row = self.db.execute('SELECT spec,state,receipt FROM research_reviews WHERE task=?',
+                                      (task,)).fetchone()
+                if row['state'] not in ('passed','rejected','repair'):
+                    continue
+                spec,opinion = json.loads(row['spec']),json.loads(row['receipt'])
+                try:
+                    verified = host.valid(spec,opinion)
+                except Exception:
+                    outcomes[task] = 'opinion-backend-unavailable'
+                    continue
+                outcomes[task] = self._consume_opinion(spec,opinion,host) if verified is True else 'stale-opinion'
+        return outcomes
+
     def reconcile_review(self,task,host):
         """Bounded re-dispatch only after the host accounts for the prior RPC."""
         with self.lock(task) as owned:

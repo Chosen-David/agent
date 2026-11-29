@@ -148,11 +148,13 @@ class OpinionDeliveryTests(unittest.TestCase):
                 def verify_opinion_consumption(self,key,s,r,response):return response==self.response
             host=Host()
             self.assertEqual(handoff.advance('critic',host,human='verified fixture'),'repair')
-            self.assertEqual(handoff.advance('critic',host),'awaiting-opinion-receipt')
+            self.assertEqual(handoff.poll_opinions('unrelated',host),{})
+            self.assertEqual(handoff.poll_opinions('V5',host),{'critic':'awaiting-opinion-receipt'})
             handoff.db.close()
             restored=ResearchHandoff(path,lambda:1000)
             self.addCleanup(restored.db.close)
-            self.assertEqual(restored.advance('critic',host),'repair')
+            self.assertEqual(restored.poll_opinions('V5',host),{'critic':'opinion-consumed'})
+            self.assertEqual(restored.poll_opinions('V5',host),{})
             self.assertEqual(restored.advance('critic',host),'repair')
             row=restored.db.execute('SELECT receipt FROM research_opinion_consumption').fetchone()
             import json
