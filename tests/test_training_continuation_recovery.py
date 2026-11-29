@@ -117,6 +117,15 @@ class SourceRecovery(unittest.TestCase):
                     output=tmp,profile={},model='fixture',reservation=10,load_evidence=None)
                 self.assertEqual(consumer.pending_endpoint('key'),'waiting-for-original-receipt')
             with store.transaction() as db:
+                from unittest.mock import Mock
+                from agent_runtime.mission_views import read_view_snapshot
+                graph = Mock(scope=('p','m'))
+                graph.read_snapshot.side_effect = lambda _: {}
+                def state():
+                    return read_view_snapshot(db,graph)['opinion_reconciliation'][0]['state']
+                self.assertEqual(state(),'awaiting-receipt')
+                db.execute("INSERT INTO native_opinion_receipts VALUES('key','p','m','digest','{}','{}')")
+                self.assertEqual(state(),'receipt-present')
                 self.assertEqual(db.execute('SELECT count(*) FROM native_opinion_pending').fetchone()[0],1)
                 self.assertEqual(tuple(db.execute('SELECT reserved,released,used FROM agent_claims').fetchone()),(10,0,None))
 
