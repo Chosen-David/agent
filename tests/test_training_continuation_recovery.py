@@ -12,6 +12,35 @@ from scripts.supervise_training_continuation import TrainingHost
 
 
 class SourceRecovery(unittest.TestCase):
+    def test_source_can_decline_retirement_without_optional_usage_notification(self):
+        import os
+        from contextlib import ExitStack, nullcontext
+        from unittest.mock import Mock
+        from scripts import supervise_training_continuation as supervisor
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as patches:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.c = dict(source_worker='source',cycle='trial',reservation=100,model='model',catalog='catalog')
+            host.scope = ('project','mission')
+            host.attempt = lambda: {'recorded_status':'running'}
+            host.bind_source = lambda: ('job',1)
+            host.admission = Mock()
+            host.admission.store.transaction.side_effect = lambda:nullcontext(None)
+            host.graph = Mock()
+            host.profile = dict(command='fixture',timeout_seconds=1)
+            server = Mock()
+            server.process.pid = os.getpid()
+            server.run.return_value = ({'context_id':'source'}, {'action':'continue'}, {'usage':None})
+            packet = dict(role='primary',focus=['job'],basis=[1,1],state_sha256='hash')
+            for name,value in dict(git='branch',AppServer=server,read_view_snapshot={},
+                                   registry_view={},compile_packet=packet,session_input='packet',
+                                   start_fence=nullcontext()).items():
+                patches.enter_context(patch.object(supervisor,name,return_value=value))
+            with self.assertRaisesRegex(RuntimeError,'declined physical retirement'):
+                host.source()
+            self.assertEqual(json.loads((host.folder/'source.json').read_bytes())['answer']['action'],'continue')
+            host.admission.settle.assert_called_once_with('source',None,outcome='insufficient')
+
     def test_endpoint_reconciliation_never_starts_a_missing_successor(self):
         from unittest.mock import Mock
         host = TrainingHost.__new__(TrainingHost)

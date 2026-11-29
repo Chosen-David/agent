@@ -159,6 +159,7 @@ class TrainingHost:
                     required=['action','next_task','reason'],additionalProperties=False)
         schema['properties']['action']['enum'] = ['retire', 'continue']
         known_usage=None
+        returned=False
         sent=False
         try:
             with closing(AppServer(self.profile['command'],ROOT,self.profile['timeout_seconds'])) as server:
@@ -177,7 +178,9 @@ class TrainingHost:
                 sent=True
                 identity,answer,receipt=server.run(c['model'],prompt,schema,ROOT,
                     start_fence=start_fence(self.admission.store,*self.scope,bound_revision=revision))
-                known_usage=receipt['usage']['total']['totalTokens']
+                returned=True
+                usage=receipt.get('usage') or {}
+                known_usage=(usage.get('total') or {}).get('totalTokens')
                 source=identity['context_id']
                 source_record = dict(native=receipt,answer=answer,process=process_identity(server.process.pid),
                                      context=dict(basis=packet['basis'], state_sha256=packet['state_sha256'],
@@ -207,8 +210,9 @@ class TrainingHost:
             atomic_json(self.folder/'source-exit.json',dict(returncode=server.process.returncode,time_ns=time.monotonic_ns()))
             self.admission.settle(worker['identity'],known_usage,outcome='accepted')
         except Exception:
-            if known_usage is not None or not sent:
-                self.admission.settle(worker['identity'],known_usage or 0,outcome='insufficient' if sent else 'not_started')
+            if returned or not sent:
+                self.admission.settle(worker['identity'],known_usage if returned else 0,
+                                      outcome='insufficient' if returned else 'not_started')
             raise
 
     def source_stopped(self,source):
