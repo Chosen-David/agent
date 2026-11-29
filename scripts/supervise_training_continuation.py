@@ -378,6 +378,17 @@ class TrainingHost:
             return dict(delivery='consumed',followup=self.advance_verified_task(key,contract['basis'][0]))
         return 'consumed'
 
+    def await_retired_followup(self):
+        """Observe the original receipt without launching a successor or a critic."""
+        while True:
+            result = self.reconcile_retired_followup()
+            if result not in ('waiting-for-source','waiting-for-original-receipt'):
+                return result
+            remaining = self.c['deadline_epoch'] - time.time()
+            if remaining <= 0:
+                raise TimeoutError(f'{result}; original continuation retained')
+            time.sleep(min(remaining,max(1,self.c['poll_seconds'])))
+
     def reconcile_review_dispatch(self, incident):
         """Watchdog lookup for a completed critic whose delivery ACK was lost."""
         return self._read_review(expected_incident=incident)
@@ -605,7 +616,7 @@ def guard_service(folder,identity,command,deadline):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint','reconcile_endpoint','reconcile_retired_followup'])
+    parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint','reconcile_endpoint','reconcile_retired_followup','await_retired_followup'])
     parser.add_argument('config',type=Path)
     parser.add_argument('--followup-adapter',type=Path,help='trusted executor; ensure_followup must be a short idempotent local submission and return None while pending')
     parser.add_argument('--followup-adapter-sha256',help='pin the approved executor bytes across retries')

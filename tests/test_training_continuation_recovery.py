@@ -63,6 +63,22 @@ class SourceRecovery(unittest.TestCase):
             with self.assertRaises(SuccessorReconciliationError):
                 host.reconcile_retired_followup()
 
+    def test_observer_waits_through_source_and_receipt_then_returns_executor_state(self):
+        from unittest.mock import Mock
+        host = TrainingHost.__new__(TrainingHost)
+        host.c = dict(deadline_epoch=10,poll_seconds=3)
+        delivered = dict(delivery='consumed',followup='awaiting-authorization')
+        host.reconcile_retired_followup = Mock(side_effect=[
+            'waiting-for-source','waiting-for-original-receipt',delivered])
+        with patch('scripts.supervise_training_continuation.time.time',side_effect=[2,9]), patch(
+                'scripts.supervise_training_continuation.time.sleep') as sleep:
+            self.assertEqual(host.await_retired_followup(),delivered)
+        self.assertEqual([call.args for call in sleep.call_args_list],[(3,),(1,)])
+        host.reconcile_retired_followup = Mock(return_value='waiting-for-original-receipt')
+        with patch('scripts.supervise_training_continuation.time.time',return_value=11):
+            with self.assertRaisesRegex(TimeoutError,'original continuation retained'):
+                host.await_retired_followup()
+
     def test_restart_after_catalog_commit_before_continuation_ack(self):
         import sqlite3
         import time
