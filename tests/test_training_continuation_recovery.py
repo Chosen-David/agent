@@ -52,6 +52,38 @@ class SourceRecovery(unittest.TestCase):
             self.assertEqual(status['state'], 'source-reconciliation-required')
             self.assertEqual(status['error'], error)
 
+    def test_correctly_sealed_review_is_scoped_to_its_contract_revision(self):
+        import hashlib
+        from scripts.supervise_training_continuation import ReviewSealError
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.scope = ('project', 'mission')
+            host.admission = Admission(Store(Path(tmp)/'ledger'))
+            host.attempt_ref = dict(run_id='training', claim='claim', owner='owner')
+            comparison = Path(tmp)/'comparison.json'
+            comparison.write_text(json.dumps(dict(claim='claim', owner='owner')))
+            host.c = dict(critic_worker='critic', existing_contract_revision=2,
+                          comparison=str(comparison), watchdog_project='project')
+            artifact = Path(tmp)/'review.json'
+            artifact.write_text(json.dumps(dict(incidence='incident',
+                source_sha256=hashlib.sha256(comparison.read_bytes()).hexdigest())))
+            seal = dict(name=artifact.name, sha256=hashlib.sha256(artifact.read_bytes()).hexdigest())
+            with host.admission.store.transaction() as db:
+                db.execute("""INSERT INTO agent_claims(identity,project,mission,cycle,binding,reserved,released,outcome)
+                    VALUES('critic','project','mission','training',?,1,1,'accepted')""", (json.dumps(dict(output=tmp)),))
+                db.execute('CREATE TABLE research_dispatch(project,incident,role,receipt)')
+                db.execute("INSERT INTO research_dispatch VALUES('project','incident','critic',?)",
+                           (json.dumps(dict(execution_id='critic',artifact=str(artifact))),))
+            for revision in (None, 1, True, 2):
+                with host.admission.store.transaction() as db:
+                    db.execute("UPDATE agent_claims SET process_record=? WHERE identity='critic'",
+                               (json.dumps(dict(accepted_artifact=seal, contract_revision=revision)),))
+                if type(revision) is int and revision == 2:
+                    self.assertEqual(host.reviewer()['endpoint_comparison']['claim'], 'claim')
+                else:
+                    with self.assertRaisesRegex(ReviewSealError, 'contract revision'):
+                        host.reviewer()
+
     def test_missing_or_invalid_review_records_incident_and_preserves_intent(self):
         import time
         from unittest.mock import Mock

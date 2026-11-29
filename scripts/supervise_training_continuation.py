@@ -178,9 +178,13 @@ class TrainingHost:
                 raise ValueError('independent critic binding or terminal outcome changed')
             target=Path(json.loads(row['binding'])['output'])/'review.json'
             review_bytes = target.read_bytes()
-            seal = json.loads(row['process_record'] or '{}').get('accepted_artifact')
+            process = json.loads(row['process_record'] or '{}')
+            seal = process.get('accepted_artifact')
             if seal != dict(name=target.name, sha256=hashlib.sha256(review_bytes).hexdigest()):
                 raise ReviewSealError('independent critic receipt lacks matching accepted content digest')
+            revision = process.get('contract_revision')
+            if type(revision) is not int or revision != self.c.get('existing_contract_revision', 1):
+                raise ReviewSealError('independent critic receipt has missing or stale contract revision')
             review=json.loads(review_bytes)
             data=Path(self.c['comparison']).read_bytes()
             if review['source_sha256']!=hashlib.sha256(data).hexdigest():
