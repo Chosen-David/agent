@@ -103,3 +103,25 @@ with patch('agent_runtime.cpu_followup.subprocess.Popen',side_effect=lambda *a,*
                 time.sleep(.05)
             self.assertIsNotNone(result)
             self.assertTrue(adapter.verify_followup('key',proposal,binding,result))
+
+    def test_supervisor_loads_only_pinned_cpu_policy_and_exact_proposal(self):
+        from scripts.supervise_training_continuation import load_followup_adapter
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root/'producer.py'
+            script.write_text('print(7)')
+            proposal = dict(task='task',contract={'revision':1})
+            policy = dict(schema='cpu-reproduction/v1',proposal=proposal,directory=str(root),
+                          script=str(script),script_sha256=digest(script.read_bytes()),
+                          result_sha256=digest(canonical(7)),timeout=10)
+            path = root/'policy.json'
+            path.write_text(json.dumps(policy))
+            pin = digest(path.read_bytes())
+            with self.assertRaisesRegex(ValueError,'explicit SHA'):
+                load_followup_adapter(path)
+            adapter = load_followup_adapter(path,pin)
+            self.assertIsNone(adapter.authorize_followup(dict(proposal,contract={'revision':2})))
+            self.assertIsNotNone(adapter.authorize_followup(proposal))
+            path.write_text(json.dumps(dict(policy,timeout=1000)))
+            with self.assertRaisesRegex(ValueError,'changed'):
+                load_followup_adapter(path,pin)

@@ -65,6 +65,16 @@ def load_followup_adapter(path, expected_sha256=None):
     source = path.read_bytes()
     if expected_sha256 is not None and hashlib.sha256(source).hexdigest() != expected_sha256:
         raise ValueError('follow-up adapter changed since selection')
+    if path.suffix == '.json':
+        from agent_runtime.cpu_followup import CPUReproduction
+        if not expected_sha256:
+            raise ValueError('CPU reproduction policy requires an explicit SHA-256')
+        policy = json.loads(source)
+        if policy.pop('schema',None) != 'cpu-reproduction/v1':
+            raise ValueError('unsupported follow-up policy schema')
+        if not all(Path(policy[name]).is_absolute() for name in ('directory','script')):
+            raise ValueError('CPU reproduction policy requires absolute host paths')
+        return CPUReproduction(**policy)
     namespace = dict(__file__=str(path), __name__='<run_path>', __package__='')
     exec(compile(source,str(path),'exec'),namespace)
     names = ('authorize_followup','ensure_followup','verify_followup')
@@ -632,13 +642,15 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint','reconcile_endpoint','reconcile_retired_followup','await_retired_followup'])
     parser.add_argument('config',type=Path)
-    parser.add_argument('--followup-adapter',type=Path,help='trusted executor; ensure_followup must be a short idempotent local submission and return None while pending')
+    parser.add_argument('--followup-adapter',type=Path,help='trusted Python executor or pinned cpu-reproduction/v1 JSON policy')
     parser.add_argument('--followup-adapter-sha256',help='pin the approved executor bytes across retries')
     parser.add_argument('--guard',action='store_true',help='supervise serve with bounded process-crash recovery')
     parser.add_argument('--service-state-dir',type=Path,help='existing host runtime directory for worker locks and crash receipts')
     args=parser.parse_args()
     if args.followup_adapter_sha256 and not args.followup_adapter:
         parser.error('--followup-adapter-sha256 requires --followup-adapter')
+    if args.followup_adapter and args.followup_adapter.suffix == '.json' and not args.followup_adapter_sha256:
+        parser.error('CPU reproduction policies require --followup-adapter-sha256')
     folder=args.config.resolve().parent
     state_dir=args.service_state_dir.resolve(strict=True) if args.service_state_dir else folder
     config=read(args.config)
