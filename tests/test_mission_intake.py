@@ -57,3 +57,15 @@ class Intake(unittest.TestCase):
                 self.assertFalse(check()['release_ready'])
                 remote.return_value='a'*40+'\t'+ref+'\n'
                 self.assertTrue(check()['release_ready'])
+
+                for _ in range(2):
+                    ready=release_readiness(path,'p','one',tmp,'origin',ref,enqueue=True)
+                    self.assertEqual(ready['state'],'READY')
+                with store.transaction() as db:
+                    self.assertEqual(db.execute('SELECT count(*) FROM mission_release_dispatch').fetchone()[0],1)
+                def amend(*args,**kwargs):
+                    with store.transaction() as db:
+                        db.execute("INSERT INTO mission_contract_versions VALUES('p','prior',2)")
+                    return 'a'*40+'\t'+ref+'\n'
+                remote.side_effect=amend
+                self.assertFalse(release_readiness(path,'p','one',tmp,'origin',ref,enqueue=True)['release_ready'])

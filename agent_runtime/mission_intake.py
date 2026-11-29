@@ -92,7 +92,7 @@ def status(ledger, project, request_id):
         return result
 
 
-def release_readiness(ledger, project, request_id, checkout, remote, ref):
+def release_readiness(ledger, project, request_id, checkout, remote, ref, *, enqueue=False):
     """Check the accepted project's exact release ref without starting its successor."""
     from .mission_outcomes import current, decision_history
     request = status(ledger,project,request_id)
@@ -101,16 +101,19 @@ def release_readiness(ledger, project, request_id, checkout, remote, ref):
         raise ValueError('request does not specify the accepted release milestones')
     result = dict(request,release_ready=False)
     scope = project,request['predecessor']
+    def current_acceptance(db):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='mission_contract_versions'").fetchone():
+            return None
+        revision = db.execute('SELECT max(revision) FROM mission_contract_versions WHERE project=? AND mission=?',
+                              scope).fetchone()[0]
+        if revision is None or current(db,scope,revision)['status'] != 'ACHIEVED':
+            return None
+        return decision_history(db,scope)[-1]
+
     def acceptance():
         with closing(sqlite3.connect(Path(ledger).resolve(strict=True).as_uri()+'?mode=ro',uri=True)) as db:
             db.execute('BEGIN')
-            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='mission_contract_versions'").fetchone():
-                return None
-            revision = db.execute('SELECT max(revision) FROM mission_contract_versions WHERE project=? AND mission=?',
-                                  scope).fetchone()[0]
-            if revision is None or current(db,scope,revision)['status'] != 'ACHIEVED':
-                return None
-            return decision_history(db,scope)[-1]
+            return current_acceptance(db)
     accepted = acceptance()
     if not accepted or not accepted['verified_digest']:
         return dict(result,waiting_for='acceptance_passed')
@@ -123,7 +126,27 @@ def release_readiness(ledger, project, request_id, checkout, remote, ref):
                                      text=True,timeout=45)
     if output.splitlines() != [release['commit']+'\t'+ref]:
         return dict(result,waiting_for='accepted_revision_remote_push_verified')
-    if acceptance() != accepted:
+    if enqueue:
+        with Store(ledger).transaction() as db:
+            if current_acceptance(db) != accepted:
+                return dict(result,waiting_for='current_acceptance')
+            db.execute("""CREATE TABLE IF NOT EXISTS mission_release_dispatch(
+                project TEXT,request_id TEXT,request_sha256 TEXT NOT NULL,
+                acceptance_digest TEXT NOT NULL,commit_sha TEXT NOT NULL,
+                PRIMARY KEY(project,request_id))""")
+            binding = (project,request_id,request['sha256'],accepted['verified_digest'],release['commit'])
+            db.execute("INSERT OR IGNORE INTO mission_release_dispatch VALUES(?,?,?,?,?)",binding)
+            saved = db.execute("SELECT * FROM mission_release_dispatch WHERE project=? AND request_id=?",
+                               binding[:2]).fetchone()
+            if tuple(saved) != binding:
+                raise ValueError('existing dispatch requires acceptance reconciliation')
+            updated = db.execute("""UPDATE mission_intake_requests SET state='READY'
+                WHERE project=? AND request_id=? AND sha256=? AND state IN ('WAITING_DEPENDENCY','READY')""",
+                binding[:3])
+            if updated.rowcount != 1:
+                raise ValueError('request no longer eligible for release dispatch')
+            result['state'] = 'READY'
+    elif acceptance() != accepted:
         return dict(result,waiting_for='current_acceptance')
     return dict(result,release_ready=True,accepted_commit=release['commit'],
                 acceptance_digest=accepted['verified_digest'])
@@ -138,9 +161,12 @@ if __name__=='__main__':
     parser.add_argument('--status',action='store_true',help='read one receipt and dependencies without submission')
     parser.add_argument('--check-release',nargs=3,metavar=('CHECKOUT','REMOTE','REF'),
                         help='inspect acceptance and remote release evidence without consuming the request')
+    parser.add_argument('--enqueue',action='store_true',help='persist a ready dispatch if release evidence matches')
     args=parser.parse_args()
+    if args.enqueue and not args.check_release:
+        parser.error('--enqueue requires --check-release')
     if args.check_release:
-        result=release_readiness(args.ledger,args.project,args.request_id,*args.check_release)
+        result=release_readiness(args.ledger,args.project,args.request_id,*args.check_release,enqueue=args.enqueue)
     elif args.status:
         result=status(args.ledger,args.project,args.request_id)
     else:
