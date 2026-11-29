@@ -18,6 +18,7 @@ from types import SimpleNamespace
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from agent_runtime.codex_host import AppServer,load_profile
+from agent_runtime.core import read_transaction
 from agent_runtime.cpu_followup import FollowupReconciliationRequired
 from agent_runtime.documents import atomic_json
 from agent_runtime.crash_restart import read_crash_state,record_crash
@@ -496,7 +497,7 @@ class TrainingHost:
         return self._read_review(expected_incident=incident)
 
     def _read_review(self, *, expected_incident=None):
-        with self.admission.store.transaction() as db:
+        with read_transaction(self.admission.store.path) as db:
             row=db.execute('SELECT * FROM agent_claims WHERE identity=?',(self.c['critic_worker'],)).fetchone()
             if row is None or not row['released']:
                 return None

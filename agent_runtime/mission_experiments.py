@@ -3,27 +3,17 @@
 The registry owns mutable process and exit state. The graph retains immutable
 attempt identities. Archived attempts never acquire a replacement's live status.
 """
-from contextlib import closing, contextmanager
 import hashlib
 import json
 from pathlib import Path
-import sqlite3
 
+from .core import read_transaction
 from .experiment_catalog import fingerprint
 from .research_handoff import retained_receipt
 
 
-@contextmanager
-def _read_registry(database):
-    uri = Path(database).resolve(strict=True).as_uri() + '?mode=ro'
-    with closing(sqlite3.connect(uri, uri=True)) as db:
-        db.row_factory = sqlite3.Row
-        db.execute('BEGIN')
-        yield db
-
-
 def read_attempt(database, claim, owner):
-    with _read_registry(database) as db:
+    with read_transaction(database) as db:
         return _resolve(db, claim, owner)
 
 
@@ -55,13 +45,13 @@ def bind_experiment(graph, database, *, node, summary, tests, basis, claim, owne
 
 def reconcile(snapshot, database):
     """Resolve only pinned references; any changed request invalidates the view."""
-    with _read_registry(database) as db:
+    with read_transaction(database) as db:
         return _observations(snapshot, db)
 
 
 def registry_view(snapshot, database):
     """Project experiment observations and bound follow-ups from one catalog snapshot."""
-    with _read_registry(database) as db:
+    with read_transaction(database) as db:
         result = dict(experiment_observations=_observations(snapshot,db))
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_followup_contracts'").fetchone():
             rows = db.execute("""SELECT f.task,f.instruction,f.state,c.revision,r.receipt

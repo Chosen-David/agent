@@ -6,7 +6,7 @@ No model, shell command, credentials, cloud service or daemon is auto-installed.
 """
 from __future__ import annotations
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
@@ -188,6 +188,15 @@ def _outstanding_steps(state):
                      (node.get('reason_kind') not in ('terminal_evidence', 'plan_review_after_effect')
                       or (node.get('effect_observation', {}).get('status') in ('unknown', 'pending', 'retry')
                           and node.get('effect_observation', {}).get('reconciled') is not True)))))]
+
+
+@contextmanager
+def read_transaction(database):
+    uri = Path(database).resolve(strict=True).as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute('BEGIN')
+        yield db
 
 
 class Store:

@@ -41,6 +41,15 @@ class SourceRecovery(unittest.TestCase):
             self.assertEqual(json.loads((host.folder/'source.json').read_bytes())['answer']['action'],'continue')
             host.admission.settle.assert_called_once_with('source',None,outcome='insufficient')
 
+    def test_pending_review_can_poll_while_another_writer_holds_the_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.admission = Admission(Store(Path(tmp)/'ledger'))
+            host.c = {'critic_worker': 'waiting'}
+            with host.admission.store.transaction() as writer:
+                writer.execute("INSERT INTO services VALUES ('pending', 1)")
+                self.assertIsNone(host.reviewer())
+
     def test_invalid_task_binding_can_be_corrected_before_source_claim(self):
         from unittest.mock import Mock
         host = TrainingHost.__new__(TrainingHost)
