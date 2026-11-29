@@ -40,6 +40,13 @@ class CPUFollowupTests(unittest.TestCase):
                 if not changed:
                     self.assertEqual(json.loads(next(path.glob('*/result.json')).read_bytes()),42)
                 self.assertEqual(a.ensure_followup('key',proposal,binding),result)
+                if not changed:
+                    artifact = next(path.glob('*/result.json'))
+                    artifact.write_bytes(b'{')
+                    self.assertFalse(a.verify_followup('key',proposal,binding,result))
+                    artifact.unlink()
+                    self.assertFalse(a.verify_followup('key',proposal,binding,result))
+                    self.assertEqual(a.ensure_followup('key',proposal,binding),result)
 
     def test_submitter_dies_before_ack_and_successor_joins_live_producer(self):
         with tempfile.TemporaryDirectory() as tmp:

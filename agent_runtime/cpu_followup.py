@@ -105,11 +105,16 @@ class CPUReproduction:
         if binding is None or key != proposal['task'] or binding != self.authorize_followup(proposal):
             return False
         target = self.directory/self.proposal_digest
-        if receipt != json.loads((target/'receipt.json').read_bytes()) or receipt['returncode'] != 0:
+        if not isinstance(receipt, dict) or receipt.get('returncode') != 0:
             return False
-        value = json.loads((target/'result.json').read_bytes())
-        return (receipt['binding_sha256'] == digest(canonical(binding)) and
-                digest(canonical(value)) == receipt['json_sha256'] == binding['expected_json_sha256'])
+        try:
+            stored = json.loads((target/'receipt.json').read_bytes())
+            if stored != receipt or receipt.get('binding_sha256') != digest(canonical(binding)):
+                return False
+            value = json.loads((target/'result.json').read_bytes())
+            return digest(canonical(value)) == receipt.get('json_sha256') == binding['expected_json_sha256']
+        except (OSError, ValueError):
+            return False
 
 
 class CPUProposalSet:
