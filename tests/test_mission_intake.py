@@ -87,6 +87,23 @@ class Intake(unittest.TestCase):
                                      ('digest','second-digest'))
                     self.assertEqual(db.execute('SELECT count(*) FROM mission_release_dispatch').fetchone()[0],1)
 
+                with store.transaction() as db:
+                    db.execute("INSERT INTO mission_contract_versions VALUES('p','next',1)")
+                    db.execute("INSERT INTO mission_contract_versions VALUES('p','prior',3)")
+                    body=json.dumps(dict(release=dict(commit='c'*40,remote='origin',ref=ref)))
+                    db.execute("INSERT INTO mission_outcomes VALUES('p','prior',3,3,0,'ACHIEVED','third',?,?)",
+                               (body,'third-digest'))
+                remote.reset_mock()
+                for enqueue in (False,True):
+                    blocked=release_readiness(path,'p','one',tmp,'origin',ref,enqueue=enqueue)
+                    self.assertFalse(blocked['release_ready'])
+                    self.assertEqual(blocked['waiting_for'],'successor_contract_reconciliation')
+                remote.assert_not_called()
+                with store.transaction() as db:
+                    self.assertEqual(tuple(db.execute('SELECT acceptance_digest,commit_sha FROM mission_release_dispatch').fetchone()),
+                                     ('second-digest','b'*40))
+                    self.assertEqual(db.execute('SELECT count(*) FROM mission_release_supersessions').fetchone()[0],1)
+
     def test_rejected_git_push_keeps_successor_waiting_until_remote_accepts(self):
         import json
         import subprocess

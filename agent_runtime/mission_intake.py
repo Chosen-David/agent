@@ -112,6 +112,10 @@ def status(ledger, project, request_id):
                     dispatch[2]==accepted['report'].get('release',{}).get('commit')):
                 result.update(recorded_state='READY',state='WAITING_DEPENDENCY',
                               waiting_for='current_acceptance')
+                if dispatch and db.execute(
+                        "SELECT 1 FROM mission_contract_versions WHERE project=? AND mission=?",
+                        (project,result['mission'])).fetchone():
+                    result['waiting_for'] = 'successor_contract_reconciliation'
         return result
 
 
@@ -122,6 +126,8 @@ def release_readiness(ledger, project, request_id, checkout, remote, ref, *, enq
     if request.get('mode') != 'AFTER' or set(request['all_of']) != required:
         raise ValueError('request does not specify the accepted release milestones')
     result = dict(request,release_ready=False)
+    if request.get('waiting_for') == 'successor_contract_reconciliation':
+        return result
     scope = project,request['predecessor']
     def acceptance():
         with closing(sqlite3.connect(Path(ledger).resolve(strict=True).as_uri()+'?mode=ro',uri=True)) as db:
@@ -159,7 +165,9 @@ def release_readiness(ledger, project, request_id, checkout, remote, ref, *, enq
                             and entry['contract_revision']<accepted['contract_revision']),None)
                 started = db.execute("SELECT 1 FROM mission_contract_versions WHERE project=? AND mission=?",
                                      (project,request['mission'])).fetchone()
-                if saved[2]!=binding[2] or old is None or started:
+                if started:
+                    return dict(result,waiting_for='successor_contract_reconciliation')
+                if saved[2]!=binding[2] or old is None:
                     raise ValueError('existing dispatch requires acceptance reconciliation')
                 db.execute("""CREATE TABLE IF NOT EXISTS mission_release_supersessions(
                     project TEXT,request_id TEXT,request_sha256 TEXT,acceptance_digest TEXT,commit_sha TEXT,
