@@ -1,0 +1,78 @@
+"""Refresh the production snapshot and matched context trials in the existing report."""
+import argparse
+from contextlib import closing
+from html import escape
+from pathlib import Path
+import sqlite3
+from statistics import median
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from agent_runtime.mission_experiments import registry_view
+from agent_runtime.mission_state import MissionGraph
+from agent_runtime.mission_views import compile_packet, read_view_snapshot
+from scripts.report_context_recovery import collect
+
+BEGIN = '<!-- production-snapshot:begin -->'
+END = '<!-- production-snapshot:end -->'
+
+
+def render(ledger, catalog, scopes, trials):
+    cards = []
+    with closing(sqlite3.connect(ledger.resolve(strict=True).as_uri()+'?mode=ro',uri=True)) as db:
+        db.execute('BEGIN')
+        for project,mission in scopes:
+            snap = read_view_snapshot(db,MissionGraph(None,project,mission))
+            snap.update(registry_view(snap,catalog))
+            packet = compile_packet(snap,role='primary',focus=[])
+            evidence = [n for n in snap['nodes'] if n['kind']=='evidence']
+            latest = ''.join(f"<li><code>{escape(n['id'])}</code> · {escape(n['summary'])}</li>"
+                             for n in evidence[-3:])
+            waits = ''.join(f"<li>{escape(h['state'])} · <code>{escape(h['intent'])}</code></li>"
+                           for h in snap.get('continuations',[]))
+            cards.append(f"<article><h3>{escape(mission)}</h3><p>{escape(snap['outcome']['status'])}"
+                         f" · 合同 {snap['basis'][0]} · 研究图 {snap['basis'][1]}</p>"
+                         f"<details><summary>最近证据与接力记录</summary><ul>{latest}{waits}</ul>"
+                         f"<p>状态摘要 <code>{packet['state_sha256']}</code></p></details></article>")
+    rows = []
+    conditions = set()
+    for arm in 'ABCDE':
+        samples = [collect(p)[0] for p in sorted(trials.glob('trial-*-'+arm))]
+        if not samples or any(s['arm']!=arm for s in samples):
+            raise ValueError('missing or mismatched trial arm '+arm)
+        conditions.update((s['model'],s['inputs_sha256'],tuple(sorted(s['tests']))) for s in samples)
+        if len(conditions)!=1 or any(s['passed'] != all(s['tests'].values()) for s in samples):
+            raise ValueError('inconsistent model, fixture or grading')
+        counts = [s['usage']['inputTokens'] for s in samples]
+        rows.append(f"<tr><th>{arm}</th><td>{len(samples)}</td><td>{median(counts):,.0f}</td>"
+                    f"<td>{min(counts):,}–{max(counts):,}</td>"
+                    f"<td>{sum(s['passed'] for s in samples)}/{len(samples)}</td></tr>")
+    return ('<section id="production-snapshot"><h2>生产 Mission 与上下文试验快照</h2>'
+            +''.join(cards)+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
+            '<p>同一开发题的重复试验，输入为各阶段服务端计数。通过率仅适用于该题。</p>'
+            '<table><thead><tr><th>方案</th><th>试验数</th><th>输入中位数</th><th>输入范围</th>'
+            '<th>达到判据</th></tr></thead><tbody>'+''.join(rows)+'</tbody></table>'
+            '<a href="../../agent_doc/results/mission-context-v5-pilot/protocol.md">协议及方案定义</a>'
+            '</details></section>')
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('ledger',type=Path)
+    parser.add_argument('catalog',type=Path)
+    parser.add_argument('--scope',nargs=2,action='append',required=True,metavar=('PROJECT','MISSION'))
+    args=parser.parse_args()
+    report=ROOT/'docs/mission-harness/index.html'
+    page=report.read_text()
+    if page.count(BEGIN)!=1 or page.count(END)!=1:
+        raise ValueError('expected one snapshot insertion point')
+    prefix,tail=page.split(BEGIN)
+    _,suffix=tail.split(END)
+    section=render(args.ledger,args.catalog,args.scope,ROOT/'agent_doc/results/mission-context-v5-pilot')
+    from tempfile import NamedTemporaryFile
+    import os
+    with NamedTemporaryFile(mode='w',dir=report.parent,delete=False,encoding='utf-8') as stream:
+        stream.write(prefix+BEGIN+'\n'+section+'\n'+END+suffix)
+    os.chmod(stream.name,report.stat().st_mode & 0o777)
+    os.replace(stream.name,report)
