@@ -61,3 +61,23 @@ class RegistryTests(unittest.TestCase):
             self.assertEqual(observe_exit(graph,catalog,'trial'),3)
             self.assertEqual(observe_exit(MissionGraph(Store(root/'ledger'),'p','m'),catalog,'trial'),3)
             self.assertEqual(graph.snapshot()['outcome']['status'],'IN_PROGRESS')
+
+class FollowupRegistryView(unittest.TestCase):
+    def test_primary_receives_current_unfinished_tasks_in_its_own_project(self):
+        from agent_runtime.mission_experiments import registry_view
+        from agent_runtime.mission_views import compile_packet
+        from agent_runtime.research_handoff import ResearchHandoff
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'registry'
+            handoff = ResearchHandoff(path)
+            self.addCleanup(handoff.db.close)
+            for key,project,revision in [('current','p',2),('old','p',1),('other','q',2)]:
+                handoff.record_verified_followup(key,'m','endpoint:'+key,
+                    dict(next_task='investigate',evidence=['e'],disposition='adapt'),
+                    contract=dict(project=project,revision=revision,approval='ticket',contract_sha256='a'*64))
+            snapshot = dict(project='p',mission='m',nodes=[],basis=[2,0],contract={},frontier=[],prior_contract_decisions=[])
+            snapshot.update(registry_view(snapshot,path))
+            self.assertEqual({t['task'] for t in snapshot['followup_tasks']},{'old','current'})
+            packet = compile_packet(snapshot,focus=[],role='primary')
+            self.assertEqual([t['task'] for t in packet['followup_tasks']],['current'])
+            self.assertNotIn('followup_tasks',compile_packet(snapshot,focus=[],role='critic'))

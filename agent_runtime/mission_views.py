@@ -93,6 +93,11 @@ def compile_packet(snapshot, *, focus, role):
     packet = dict(identity, role=role, contract=snapshot['contract'], focus=list(focus),
                   frontier=snapshot['frontier'], prior_contract_decisions=snapshot['prior_contract_decisions'],
                   nodes=[n for k, n in nodes.items() if k in selected])
+    if role == 'primary':
+        tasks = [task for task in snapshot.get('followup_tasks', [])
+                 if task['state'] != 'completed' and task['revision'] == snapshot['basis'][0]]
+        if tasks:
+            packet['followup_tasks'] = tasks
     experiments = snapshot.get('experiment_observations', {})
     if experiments:
         packet['experiment_observations'] = {k:v for k,v in experiments.items() if k in selected}
@@ -194,6 +199,8 @@ def render_human(snapshot, state_hash):
         json.dumps(entry,ensure_ascii=False,indent=2))+'</pre>') for entry in snapshot.get('opinion_sessions', []))
     reconciliation = ''.join(details(entry['state'],escape(entry['intent'])+' · '+escape(entry['first_seen']))
                              for entry in snapshot.get('opinion_reconciliation',[]))
+    followups = ''.join(details(f"{t['state']} · revision {t['revision']}",
+        f"<p>{escape(t['instruction'])}</p><p>{escape(t['task'])}</p>") for t in snapshot.get('followup_tasks', []))
     title = escape(snapshot['mission'])
     document = f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
@@ -202,7 +209,7 @@ summary{{cursor:pointer;font-weight:600}}details{{border-top:1px solid #bdcbc7;p
 dt{{font-weight:600}}dd{{margin:0 0 .5rem}}footer{{overflow-wrap:anywhere}}</style>
 <main><h1>{title}</h1><p>{escape(snapshot.get('outcome', {}).get('status','IN_PROGRESS'))}</p>{details('Mission contract','<dl>'+contract+'</dl>')}
 <h2>Research frontier</h2><p>{escape(', '.join(snapshot['frontier']))}</p>
-<h2>Research graph</h2>{''.join(articles)}{details('Session handoffs',handoffs) if handoffs else ''}{details('Decision history',decision_view) if decisions else ''}{details('Native opinion session usage',costs) if costs else ''}{details('Opinion receipt reconciliation',reconciliation) if reconciliation else ''}</main>
+<h2>Research graph</h2>{''.join(articles)}{details('Follow-up tasks',followups) if followups else ''}{details('Session handoffs',handoffs) if handoffs else ''}{details('Decision history',decision_view) if decisions else ''}{details('Native opinion session usage',costs) if costs else ''}{details('Opinion receipt reconciliation',reconciliation) if reconciliation else ''}</main>
 <footer>State revision {escape(snapshot['basis'])} · SHA-256 {state_hash}</footer></html>"""
     return document
 
@@ -245,8 +252,8 @@ def main():
         db.execute('BEGIN')
         snapshot = read_view_snapshot(db, MissionGraph(None, args.project, args.mission))
     if args.training_registry:
-        from .mission_experiments import reconcile
-        snapshot['experiment_observations'] = reconcile(snapshot, args.training_registry)
+        from .mission_experiments import registry_view
+        snapshot.update(registry_view(snapshot, args.training_registry))
     packet = compile_packet(snapshot, focus=args.focus, role=args.role)
     if args.format == 'evidence':
         print(_encoded(retrieve_nodes(packet,args.id,state_sha256=args.state_sha256)))

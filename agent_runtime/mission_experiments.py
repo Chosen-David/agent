@@ -53,16 +53,35 @@ def bind_experiment(graph, database, *, node, summary, tests, basis, claim, owne
 
 def reconcile(snapshot, database):
     """Resolve only pinned references; any changed request invalidates the view."""
-    observations = {}
     with _read_registry(database) as db:
-        for node in snapshot['nodes']:
-            ref = node['source']
-            if node['kind'] != 'experiment' or not isinstance(ref,dict) or ref.get('type') != 'training-attempt/v1':
-                continue
-            observed = _resolve(db,ref['claim'],ref['owner'])
-            if observed['reference'] != ref:
-                raise ValueError('training attempt no longer matches pinned request')
-            observations[node['id']] = observed
+        return _observations(snapshot, db)
+
+
+def registry_view(snapshot, database):
+    """Project experiment observations and bound follow-ups from one catalog snapshot."""
+    with _read_registry(database) as db:
+        result = dict(experiment_observations=_observations(snapshot,db))
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_followup_contracts'").fetchone():
+            rows = db.execute("""SELECT f.task,f.instruction,f.state,c.revision
+                FROM research_followup_tasks f JOIN research_followup_contracts c ON f.task=c.task
+                WHERE c.project=? AND f.mission=? ORDER BY f.rowid""",
+                (snapshot['project'],snapshot['mission']))
+            proposals = [dict(row) for row in rows]
+            if proposals:
+                result['followup_tasks'] = proposals
+        return result
+
+
+def _observations(snapshot, db):
+    observations = {}
+    for node in snapshot['nodes']:
+        ref = node['source']
+        if node['kind'] != 'experiment' or not isinstance(ref,dict) or ref.get('type') != 'training-attempt/v1':
+            continue
+        observed = _resolve(db,ref['claim'],ref['owner'])
+        if observed['reference'] != ref:
+            raise ValueError('training attempt no longer matches pinned request')
+        observations[node['id']] = observed
     return observations
 
 
