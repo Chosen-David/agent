@@ -1,0 +1,106 @@
+{
+  "project": "chosen-agent",
+  "mission": "mission-harness-v2-native-cpu",
+  "basis": [
+    1,
+    4
+  ],
+  "state_sha256": "3f045019aa7622190887b7b72947723b2d8a57d684b110053f324a33a5e9e55b",
+  "role": "primary",
+  "contract": {
+    "acceptance": [
+      "name the fair terminal loss and candidate direction"
+    ],
+    "allowed_negative_results": [
+      "no supported gain"
+    ],
+    "baselines": [
+      "reference"
+    ],
+    "constraints": [
+      "CPU only"
+    ],
+    "deliverables": [
+      "structured verdict"
+    ],
+    "experiment_protocol": "same x=1 and same number of optimizer steps",
+    "human_decisions": [
+      "changing the acceptance criterion"
+    ],
+    "original_goal": "Select optimizer changes using fair paired CPU comparisons.",
+    "required_research": [
+      "separate horizon and method effects"
+    ],
+    "resource_authorization": "Mission-centric Agent Harness 2.0 sections 15-18: CPU native capability benchmark",
+    "scope": "one scalar quadratic, fixed start and training horizon",
+    "stop_conditions": [
+      "paired comparison adjudicated"
+    ],
+    "targets": [
+      "lower terminal squared error"
+    ],
+    "task_type": "hypothesis-driven"
+  },
+  "focus": [
+    "experiment"
+  ],
+  "frontier": [
+    "q",
+    "h"
+  ],
+  "prior_contract_decisions": [],
+  "nodes": [
+    {
+      "action": null,
+      "links": {},
+      "source": null,
+      "summary": "Does the candidate improve terminal loss?",
+      "revision": 1,
+      "contract_revision": 1,
+      "id": "q",
+      "kind": "question"
+    },
+    {
+      "action": null,
+      "links": {
+        "addresses": [
+          "q"
+        ]
+      },
+      "source": null,
+      "summary": "The candidate improves over reference.",
+      "revision": 2,
+      "contract_revision": 1,
+      "id": "h",
+      "kind": "hypothesis"
+    },
+    {
+      "action": null,
+      "links": {
+        "tests": [
+          "h"
+        ]
+      },
+      "source": null,
+      "summary": "fixed initial point; horizon ablation",
+      "revision": 3,
+      "contract_revision": 1,
+      "id": "experiment",
+      "kind": "experiment"
+    },
+    {
+      "action": null,
+      "links": {
+        "observed_in": [
+          "experiment"
+        ]
+      },
+      "source": "observations.json",
+      "summary": "[{\"id\": \"reference\", \"steps\": 4, \"rate\": 0.1, \"terminal_loss\": 0.16777216}, {\"id\": \"candidate-long\", \"steps\": 12, \"rate\": 0.08, \"terminal_loss\": 0.015230103878098356}, {\"id\": \"candidate-paired\", \"steps\": 4, \"rate\": 0.08, \"terminal_loss\": 0.2478758911082496}]",
+      "revision": 4,
+      "contract_revision": 1,
+      "id": "measurements",
+      "kind": "evidence"
+    }
+  ]
+}

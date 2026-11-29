@@ -1,0 +1,113 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原生 CPU 接力试验</title><style>body{max-width:66rem;margin:6vh auto;padding:1rem;color:#142b28;font:16px/1.65 system-ui}
+details{border-top:1px solid #a6bab6;padding:1rem 0;overflow-x:auto}summary{cursor:pointer;font-weight:650}
+td,th{text-align:left;padding:.35rem .65rem}pre{font-size:.82rem;background:#eff4f1;padding:1rem}</style>
+<main><h1>原生 CPU 接力试验</h1><p>逐轮核对退出决策、原生线程、实际用量及等训练步数的优化器对照。
+各轮行为契约与时序证据有变化，应分别解读。</p><details><summary>mission-native-cpu-trial-001 · 达到本轮判据</summary><table><thead><tr><th>角色</th><th>原生线程</th><th>输入</th><th>缓存输入</th><th>输出</th></tr></thead><tbody><tr><td>source</td><td>01a2251d-b812-75d3-b7a3-5b956a7e7aa7</td><td>10330</td><td>0</td><td>155</td></tr><tr><td>successor</td><td>01a2251d-dfa9-7163-b0d7-f962607d4016</td><td>10891</td><td>0</td><td>82</td></tr></tbody></table><pre>{
+  &quot;observations&quot;: [
+    {
+      &quot;id&quot;: &quot;reference&quot;,
+      &quot;steps&quot;: 4,
+      &quot;rate&quot;: 0.1,
+      &quot;terminal_loss&quot;: 0.16777216
+    },
+    {
+      &quot;id&quot;: &quot;candidate-long&quot;,
+      &quot;steps&quot;: 12,
+      &quot;rate&quot;: 0.08,
+      &quot;terminal_loss&quot;: 0.015230103878098356
+    },
+    {
+      &quot;id&quot;: &quot;candidate-paired&quot;,
+      &quot;steps&quot;: 4,
+      &quot;rate&quot;: 0.08,
+      &quot;terminal_loss&quot;: 0.2478758911082496
+    }
+  ],
+  &quot;outcome&quot;: {
+    &quot;passed&quot;: true,
+    &quot;source&quot;: &quot;01a2251d-b812-75d3-b7a3-5b956a7e7aa7&quot;,
+    &quot;successor&quot;: &quot;01a2251d-dfa9-7163-b0d7-f962607d4016&quot;,
+    &quot;intent&quot;: &quot;dda07e2e64accf6d81ba92864ed7306c238cbcd01ae34b87797e4097deb62405&quot;,
+    &quot;model&quot;: &quot;gpt-6.2-astra&quot;,
+    &quot;receipt_state&quot;: &quot;consumed&quot;,
+    &quot;scope&quot;: &quot;CPU fresh native sessions, host-prepared retirement after source turn exit; no GPU or production retirement proof&quot;
+  }
+}</pre></details><details><summary>mission-native-cpu-trial-002 · 未达到本轮判据</summary><table><thead><tr><th>角色</th><th>原生线程</th><th>输入</th><th>缓存输入</th><th>输出</th></tr></thead><tbody><tr><td>source</td><td>01a2251e-738b-7003-9c23-11c02e44d2c9</td><td>10357</td><td>0</td><td>134</td></tr></tbody></table><pre>{
+  &quot;outcome&quot;: {
+    &quot;passed&quot;: false,
+    &quot;stage&quot;: &quot;source&quot;,
+    &quot;observed&quot;: &quot;continue&quot;,
+    &quot;reason&quot;: &quot;no retirement requested&quot;,
+    &quot;source&quot;: &quot;01a2251e-738b-7003-9c23-11c02e44d2c9&quot;
+  }
+}</pre></details><details><summary>mission-native-cpu-trial-003 · 未达到本轮判据</summary><table><thead><tr><th>角色</th><th>原生线程</th><th>输入</th><th>缓存输入</th><th>输出</th></tr></thead><tbody><tr><td>source</td><td>01a2251e-edce-7e11-9b70-f285e7522afc</td><td>10401</td><td>0</td><td>125</td></tr></tbody></table><pre>{
+  &quot;outcome&quot;: {
+    &quot;passed&quot;: false,
+    &quot;stage&quot;: &quot;source&quot;,
+    &quot;observed&quot;: &quot;continue&quot;,
+    &quot;reason&quot;: &quot;no retirement requested&quot;,
+    &quot;source&quot;: &quot;01a2251e-edce-7e11-9b70-f285e7522afc&quot;,
+    &quot;model&quot;: &quot;gpt-6.2-astra&quot;
+  }
+}</pre></details><details><summary>mission-native-cpu-trial-004 · 达到本轮判据</summary><table><thead><tr><th>角色</th><th>原生线程</th><th>输入</th><th>缓存输入</th><th>输出</th></tr></thead><tbody><tr><td>source</td><td>01a2251f-35cf-76d2-ad07-eaf120136b42</td><td>10440</td><td>0</td><td>135</td></tr><tr><td>successor</td><td>01a2251f-5748-7bc0-a43c-99b8c2a181ff</td><td>10846</td><td>0</td><td>83</td></tr></tbody></table><pre>{
+  &quot;observations&quot;: [
+    {
+      &quot;id&quot;: &quot;reference&quot;,
+      &quot;steps&quot;: 4,
+      &quot;rate&quot;: 0.1,
+      &quot;terminal_loss&quot;: 0.16777216
+    },
+    {
+      &quot;id&quot;: &quot;candidate-long&quot;,
+      &quot;steps&quot;: 12,
+      &quot;rate&quot;: 0.08,
+      &quot;terminal_loss&quot;: 0.015230103878098356
+    },
+    {
+      &quot;id&quot;: &quot;candidate-paired&quot;,
+      &quot;steps&quot;: 4,
+      &quot;rate&quot;: 0.08,
+      &quot;terminal_loss&quot;: 0.2478758911082496
+    }
+  ],
+  &quot;outcome&quot;: {
+    &quot;passed&quot;: true,
+    &quot;source&quot;: &quot;01a2251f-35cf-76d2-ad07-eaf120136b42&quot;,
+    &quot;successor&quot;: &quot;01a2251f-5748-7bc0-a43c-99b8c2a181ff&quot;,
+    &quot;intent&quot;: &quot;bae712e41b838723d759e95f29740a8673dc608c104dfc2f4211c07811b76a45&quot;,
+    &quot;model&quot;: &quot;gpt-6.2-astra&quot;,
+    &quot;receipt_state&quot;: &quot;consumed&quot;,
+    &quot;scope&quot;: &quot;CPU fresh native sessions, source requested retirement; host recorded permit before app-server exit; synthetic optimizer research fixture&quot;
+  },
+  &quot;retirement&quot;: {
+    &quot;permit&quot;: {
+      &quot;intent&quot;: &quot;bae712e41b838723d759e95f29740a8673dc608c104dfc2f4211c07811b76a45&quot;,
+      &quot;source&quot;: &quot;01a2251f-35cf-76d2-ad07-eaf120136b42&quot;,
+      &quot;supervisor&quot;: &quot;cpu-benchmark&quot;,
+      &quot;project&quot;: &quot;chosen-agent&quot;,
+      &quot;mission&quot;: &quot;mission-harness-v2-native-cpu&quot;
+    },
+    &quot;pid&quot;: 2033362,
+    &quot;source_alive&quot;: true,
+    &quot;monotonic_ns&quot;: 3939194804715977
+  },
+  &quot;source-exit&quot;: {
+    &quot;pid&quot;: 2033362,
+    &quot;returncode&quot;: 0,
+    &quot;monotonic_ns&quot;: 3939194838540667
+  },
+  &quot;source-start&quot;: {
+    &quot;pid&quot;: 2033362,
+    &quot;monotonic_ns&quot;: 3939186932626716
+  },
+  &quot;successor-exit&quot;: {
+    &quot;pid&quot;: 2036775,
+    &quot;returncode&quot;: 0,
+    &quot;monotonic_ns&quot;: 3939202293598159
+  },
+  &quot;successor-start&quot;: {
+    &quot;pid&quot;: 2036775,
+    &quot;monotonic_ns&quot;: 3939195512137149
+  }
+}</pre></details></main></html>
