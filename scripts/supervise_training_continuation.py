@@ -17,7 +17,7 @@ sys.path.insert(0,str(ROOT))
 from agent_runtime.codex_host import AppServer,load_profile
 from agent_runtime.documents import atomic_json
 from agent_runtime.mission_continuation import Continuations
-from agent_runtime.mission_experiments import bind_experiment,read_attempt
+from agent_runtime.mission_experiments import bind_experiment,read_attempt,registry_view
 from agent_runtime.mission_outcomes import dispatch_gate, start_fence
 from agent_runtime.mission_state import MissionGraph
 from agent_runtime.mission_views import compile_packet, read_view_snapshot, session_input
@@ -123,6 +123,7 @@ class TrainingHost:
             with closing(AppServer(self.profile['command'],ROOT,self.profile['timeout_seconds'])) as server:
                 with self.admission.store.transaction() as db:
                     snapshot = read_view_snapshot(db, self.graph)
+                snapshot.update(registry_view(snapshot,c['catalog']))
                 packet = compile_packet(snapshot, focus=[node], role='primary')
                 prompt=('You are assessing a possible handoff for the focused external training attempt. '
                         'The original producer owns this job. Inspect the mission constraints, open questions '
@@ -147,6 +148,8 @@ class TrainingHost:
                     external_jobs=[self.attempt_ref['claim']],evidence=[self.attempt_ref['request_sha256']],
                     unresolved=['formal outcome and independent limitations'],next_task=answer['next_task'],
                     wake_condition='original job exited successfully and original critic receipt verified',target_role='primary')
+                if packet.get('followup_tasks'):
+                    contract['followup_tasks_at_retirement'] = packet['followup_tasks']
                 atomic_json(self.folder/'source.json', dict(source_record, continuation=contract))
                 intent=self.outbox.prepare(source,contract)
                 atomic_json(self.folder/'intent.json',dict(intent=intent,source=source))
@@ -352,6 +355,8 @@ class TrainingHost:
                 raise ValueError('unsupported successor context version')
             spec['handoff'] = {key:contract[key] for key in
                 ('basis','nodes','completed','unresolved','next_task','evidence','worktree','commit','external_jobs')}
+            if 'followup_tasks_at_retirement' in contract:
+                spec['handoff']['followup_tasks_at_retirement'] = contract['followup_tasks_at_retirement']
         return spec
 
     def ensure_session(self,intent,project,mission,source,contract):

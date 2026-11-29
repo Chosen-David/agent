@@ -118,6 +118,10 @@ class SourceRecovery(unittest.TestCase):
         db.execute.return_value.fetchone.return_value = dict(contract=json.dumps(dict(contract,successor_context_version=1)))
         self.assertEqual(host.spec('new'),dict(legacy,handoff=contract))
         self.assertEqual(db.execute.call_args.args[1],('project','mission','new'))
+        pending = [dict(task='review-gap', revision=1, instruction='analyze counterexample', state='proposed')]
+        updated = dict(contract,successor_context_version=1,followup_tasks_at_retirement=pending)
+        db.execute.return_value.fetchone.return_value = dict(contract=json.dumps(updated))
+        self.assertEqual(host.spec('pending')['handoff']['followup_tasks_at_retirement'],pending)
 
     def test_standalone_pending_observation_survives_restart_without_releasing_claim(self):
         from agent_runtime.native_opinion import NativeOpinionConsumer
