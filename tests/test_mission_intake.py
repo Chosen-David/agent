@@ -175,5 +175,14 @@ class Intake(unittest.TestCase):
             git('push','origin',ref)
             self.assertEqual(enqueue()['accepted_commit'],commit)
             self.assertEqual(enqueue()['state'],'READY')
+            binding=(store,'project','request',request['sha256'],'next','prior',
+                     ['accepted_revision_remote_push_verified','acceptance_passed'])
+            self.assertEqual(defer_after(*binding)['state'],'READY')
+            with self.assertRaisesRegex(ValueError,'conflicting interpretation'):
+                defer_after(*binding[:-1],['other'])
+            with store.transaction() as db:
+                db.execute("INSERT INTO mission_contract_versions VALUES('project','prior',2)")
+            replay=defer_after(*binding)
+            self.assertEqual((replay['state'],replay['recorded_state']),('WAITING_DEPENDENCY','READY'))
             with store.transaction() as db:
                 self.assertEqual(db.execute('SELECT count(*) FROM mission_release_dispatch').fetchone()[0],1)

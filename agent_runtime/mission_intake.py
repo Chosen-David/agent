@@ -49,21 +49,27 @@ def defer_after(store, project, request_id, digest, mission, predecessor, milest
         setup(db)
         row=db.execute('SELECT sha256,state FROM mission_intake_requests WHERE project=? AND request_id=?',
                        (project,request_id)).fetchone()
-        if not row or row['sha256']!=digest or row['state'] not in ('RECEIVED','WAITING_DEPENDENCY'):
-            raise ValueError('original request missing, changed or already applied')
-        cycle=db.execute("""WITH RECURSIVE parents(m) AS (VALUES(?) UNION
-              SELECT a.predecessor FROM mission_intake_after a JOIN parents ON a.mission=parents.m
-              WHERE a.project=?) SELECT 1 FROM parents WHERE m=?""",(predecessor,project,mission)).fetchone()
-        if cycle:
-            raise ValueError('cyclic mission dependency')
+        if not row or row['sha256']!=digest:
+            raise ValueError('original request missing or changed')
         binding=(mission,predecessor,conditions,digest)
-        db.execute('INSERT OR IGNORE INTO mission_intake_after VALUES(?,?,?,?,?,?)',(project,request_id,*binding))
         stored=db.execute('SELECT mission,predecessor,milestones,request_sha256 FROM mission_intake_after WHERE project=? AND request_id=?',
                           (project,request_id)).fetchone()
-        if tuple(stored)!=binding:
-            raise ValueError('conflicting interpretation of existing request')
-        db.execute("UPDATE mission_intake_requests SET state='WAITING_DEPENDENCY' WHERE project=? AND request_id=?",
-                   (project,request_id))
+        if stored:
+            if tuple(stored)!=binding:
+                raise ValueError('conflicting interpretation of existing request')
+        else:
+            if row['state']!='RECEIVED':
+                raise ValueError('request no longer eligible for a new dependency')
+            cycle=db.execute("""WITH RECURSIVE parents(m) AS (VALUES(?) UNION
+                  SELECT a.predecessor FROM mission_intake_after a JOIN parents ON a.mission=parents.m
+                  WHERE a.project=?) SELECT 1 FROM parents WHERE m=?""",(predecessor,project,mission)).fetchone()
+            if cycle:
+                raise ValueError('cyclic mission dependency')
+            db.execute('INSERT INTO mission_intake_after VALUES(?,?,?,?,?,?)',(project,request_id,*binding))
+            db.execute("UPDATE mission_intake_requests SET state='WAITING_DEPENDENCY' WHERE project=? AND request_id=?",
+                       (project,request_id))
+    if stored and row['state']!='WAITING_DEPENDENCY':
+        return status(store.path,project,request_id)
     return dict(project=project,request_id=request_id,mode='AFTER',mission=mission,predecessor=predecessor,
                 all_of=json.loads(conditions),state='WAITING_DEPENDENCY')
 
