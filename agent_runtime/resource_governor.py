@@ -1,5 +1,13 @@
 """Mission authorizations and accounting over the shared host invocation ledger."""
+import hashlib
+import json
+from pathlib import Path
+
+from .token_usage import worker_turn_usage
+
+
 def migrate(db):
+    db.execute("CREATE TABLE IF NOT EXISTS usage_reconciliations(identity TEXT PRIMARY KEY, thread TEXT UNIQUE NOT NULL, digest TEXT NOT NULL, amount INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS project_resource_limits(project TEXT PRIMARY KEY, ceiling INTEGER NOT NULL, authorization TEXT NOT NULL)")
     db.execute("""CREATE TABLE IF NOT EXISTS research_missions (
         project TEXT NOT NULL, mission TEXT NOT NULL, mode TEXT NOT NULL,
@@ -56,3 +64,25 @@ def enforce_project(db, project, committed, requested):
     row=db.execute('SELECT ceiling FROM project_resource_limits WHERE project=?',(project,)).fetchone()
     if row and committed+requested>row[0]:
         raise ValueError('authorized global admission budget exhausted')
+
+def reconcile_usage(store, identity):
+    """Late accounting for a released worker with an original host-bound event stream."""
+    with store.transaction() as db:
+        row=db.execute('SELECT released,process_record,binding,used FROM agent_claims WHERE identity=?',(identity,)).fetchone()
+        if not row or not row['released'] or not row['process_record']:
+            raise ValueError('released invocation with process evidence required')
+        process=json.loads(row['process_record'])
+        bound=Path(json.loads(row['binding'])['output'])/'codex-events.jsonl'
+        if process.get('returncode')!=0 or process.get('event_path')!=str(bound) or bound.is_symlink():
+            raise ValueError('successful bound executor and original stdout required')
+        raw=bound.read_bytes()
+        counters=worker_turn_usage(raw.decode().splitlines())
+        receipt=(identity,counters['thread_id'],hashlib.sha256(raw).hexdigest(),counters['total_tokens'])
+        if row['used'] not in (None,receipt[-1]):
+            raise ValueError('existing usage conflicts with terminal evidence')
+        db.execute('INSERT OR IGNORE INTO usage_reconciliations VALUES(?,?,?,?)',receipt)
+        prior=db.execute('SELECT * FROM usage_reconciliations WHERE identity=?',(identity,)).fetchone()
+        if not prior or tuple(prior)!=receipt:
+            raise ValueError('conflicting invocation or event evidence')
+        db.execute('UPDATE agent_claims SET used=? WHERE identity=?',(receipt[-1],identity))
+        return counters

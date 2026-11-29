@@ -116,3 +116,21 @@ class MissionAdmission(unittest.TestCase):
             authorize(db.store,'science','other','goal-driven','another authorized mission')
             with self.assertRaisesRegex(ValueError,'global admission'):
                 claim('over',None,'other')
+
+    def test_late_terminal_usage_is_bound_and_idempotent(self):
+        import json
+        from agent_runtime.resource_governor import reconcile_usage
+        with tempfile.TemporaryDirectory() as directory, patch('agent_runtime.research_workers.inspect_workers',side_effect=lambda x:x):
+            root=Path(directory)
+            db=Admission(Store(root/'ledger'))
+            db.reserve(dict(identity='w',output=str(root)),parent=None,project='p',cycle='c',tokens=10,budget=20,final_reserve=0)
+            events=root/'codex-events.jsonl'
+            events.write_text(''.join(json.dumps(e)+'\n' for e in [
+                dict(type='thread.started',thread_id='t'),dict(type='turn.started'),
+                dict(type='turn.completed',usage=dict(input_tokens=8,cached_input_tokens=5,output_tokens=2))]))
+            db.record_process('w',dict(event_path=str(events),returncode=0))
+            db.settle('w',None)
+            for _ in range(2):
+                self.assertEqual(reconcile_usage(db.store,'w')['total_tokens'],10)
+            with db.store.transaction() as conn:
+                self.assertEqual(conn.execute('SELECT COUNT(*) FROM usage_reconciliations').fetchone()[0],1)
