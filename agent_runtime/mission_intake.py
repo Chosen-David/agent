@@ -90,47 +90,52 @@ def status(ledger, project, request_id):
     uri=Path(ledger).resolve(strict=True).as_uri()+'?mode=ro'
     with closing(sqlite3.connect(uri,uri=True)) as db:
         db.execute('BEGIN')
-        tables={r[0] for r in db.execute("""SELECT name FROM sqlite_master WHERE name IN
-            ('mission_intake_requests','mission_intake_after','mission_release_dispatch','mission_contract_versions')""")}
-        row=None
-        if 'mission_intake_requests' in tables:
-            row=db.execute("""SELECT state,sha256,submitted_at FROM mission_intake_requests
-                WHERE project=? AND request_id=?""",(project,request_id)).fetchone()
-        if row is None:
-            raise KeyError('unknown project request')
-        result=dict(project=project,request_id=request_id,state=row[0],sha256=row[1],submitted_at=row[2])
-        if 'mission_intake_after' in tables:
-            binding=db.execute("""SELECT mission,predecessor,milestones,request_sha256 FROM mission_intake_after
-                WHERE project=? AND request_id=?""",(project,request_id)).fetchone()
-            if binding:
-                if binding[3]!=row[1]:
-                    raise ValueError('dependency binding has a different request digest')
-                result.update(mode='AFTER',mission=binding[0],predecessor=binding[1],all_of=json.loads(binding[2]))
-                if 'mission_contract_versions' in tables:
-                    from .mission_outcomes import current
-                    scope = project,binding[1]
-                    revision = db.execute('SELECT max(revision) FROM mission_contract_versions '
-                                          'WHERE project=? AND mission=?',scope).fetchone()[0]
-                    if revision is not None:
-                        result['predecessor_contract_revision'] = revision
-                        result['predecessor_status'] = current(db,scope,revision)['status']
-        if result['state'] == 'READY':
-            dispatch = None
-            if 'mission_release_dispatch' in tables:
-                dispatch = db.execute("""SELECT request_sha256,acceptance_digest,commit_sha
-                    FROM mission_release_dispatch WHERE project=? AND request_id=?""",
-                    (project,request_id)).fetchone()
-            accepted = current_acceptance(db,(project,result['predecessor'])) if result.get('predecessor') else None
-            if not (dispatch and accepted and dispatch[0]==result['sha256'] and
-                    dispatch[1]==accepted['verified_digest'] and
-                    dispatch[2]==accepted['report'].get('release',{}).get('commit')):
-                result.update(recorded_state='READY',state='WAITING_DEPENDENCY',
-                              waiting_for='current_acceptance')
-                if dispatch and 'mission_contract_versions' in tables and db.execute(
-                        "SELECT 1 FROM mission_contract_versions WHERE project=? AND mission=?",
-                        (project,result['mission'])).fetchone():
-                    result['waiting_for'] = 'successor_contract_reconciliation'
-        return result
+        return request_status(db,project,request_id)
+
+
+def request_status(db,project,request_id):
+    """Project effective intake state in the caller's existing read transaction."""
+    tables={r[0] for r in db.execute("""SELECT name FROM sqlite_master WHERE name IN
+        ('mission_intake_requests','mission_intake_after','mission_release_dispatch','mission_contract_versions')""")}
+    row=None
+    if 'mission_intake_requests' in tables:
+        row=db.execute("""SELECT state,sha256,submitted_at FROM mission_intake_requests
+            WHERE project=? AND request_id=?""",(project,request_id)).fetchone()
+    if row is None:
+        raise KeyError('unknown project request')
+    result=dict(project=project,request_id=request_id,state=row[0],sha256=row[1],submitted_at=row[2])
+    if 'mission_intake_after' in tables:
+        binding=db.execute("""SELECT mission,predecessor,milestones,request_sha256 FROM mission_intake_after
+            WHERE project=? AND request_id=?""",(project,request_id)).fetchone()
+        if binding:
+            if binding[3]!=row[1]:
+                raise ValueError('dependency binding has a different request digest')
+            result.update(mode='AFTER',mission=binding[0],predecessor=binding[1],all_of=json.loads(binding[2]))
+            if 'mission_contract_versions' in tables:
+                from .mission_outcomes import current
+                scope = project,binding[1]
+                revision = db.execute('SELECT max(revision) FROM mission_contract_versions '
+                                      'WHERE project=? AND mission=?',scope).fetchone()[0]
+                if revision is not None:
+                    result['predecessor_contract_revision'] = revision
+                    result['predecessor_status'] = current(db,scope,revision)['status']
+    if result['state'] == 'READY':
+        dispatch = None
+        if 'mission_release_dispatch' in tables:
+            dispatch = db.execute("""SELECT request_sha256,acceptance_digest,commit_sha
+                FROM mission_release_dispatch WHERE project=? AND request_id=?""",
+                (project,request_id)).fetchone()
+        accepted = current_acceptance(db,(project,result['predecessor'])) if result.get('predecessor') else None
+        if not (dispatch and accepted and dispatch[0]==result['sha256'] and
+                dispatch[1]==accepted['verified_digest'] and
+                dispatch[2]==accepted['report'].get('release',{}).get('commit')):
+            result.update(recorded_state='READY',state='WAITING_DEPENDENCY',
+                          waiting_for='current_acceptance')
+            if dispatch and 'mission_contract_versions' in tables and db.execute(
+                    "SELECT 1 FROM mission_contract_versions WHERE project=? AND mission=?",
+                    (project,result['mission'])).fetchone():
+                result['waiting_for'] = 'successor_contract_reconciliation'
+    return result
 
 
 def release_readiness(ledger, project, request_id, checkout, remote, ref, *, enqueue=False):

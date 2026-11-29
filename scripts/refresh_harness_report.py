@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from agent_runtime.mission_experiments import registry_view
 from agent_runtime.mission_state import MissionGraph
+from agent_runtime.mission_intake import request_status
 from agent_runtime.mission_views import compile_packet, read_view_snapshot
 from scripts.report_context_recovery import collect
 
@@ -56,9 +57,20 @@ def render(ledger, catalog, scopes, trials):
                                  f"<p><code>{escape(decision['id'])}</code></p>{''.join(references)}</details>")
             waits = ''.join(f"<li>{escape(h['state'])} · <code>{escape(h['intent'])}</code></li>"
                            for h in snap.get('continuations',[]))
+            dependencies = []
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='mission_intake_after'").fetchone():
+                for request_id, in db.execute("""SELECT request_id FROM mission_intake_after
+                        WHERE project=? AND predecessor=? ORDER BY request_id""",(project,mission)):
+                    receipt = request_status(db,project,request_id)
+                    conditions_text = '、'.join(escape(c) for c in receipt['all_of'])
+                    dependencies.append(f"<li>{escape(receipt['mission'])} · {escape(receipt['state'])}"
+                                        f"<p>须全部满足：{conditions_text}</p>"
+                                        f"<code>{escape(request_id)}</code></li>")
+            after = ('<details><summary>后续 Mission 与生效条件</summary><ul>'
+                     + ''.join(dependencies) + '</ul></details>') if dependencies else ''
             cards.append(f"<article><h3>{escape(mission)}</h3><p>{escape(snap['outcome']['status'])}"
                          f" · 合同 {snap['basis'][0]} · 研究图 {snap['basis'][1]}</p>"
-                         f"{''.join(figures)}{decision_html}<details><summary>最近证据与接力记录</summary><ul>{latest}{waits}</ul>"
+                         f"{''.join(figures)}{decision_html}{after}<details><summary>最近证据与接力记录</summary><ul>{latest}{waits}</ul>"
                          f"<p>状态摘要 <code>{packet['state_sha256']}</code></p></details></article>")
     rows = []
     conditions = set()
