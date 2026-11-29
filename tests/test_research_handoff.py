@@ -159,3 +159,33 @@ class OpinionDeliveryTests(unittest.TestCase):
             self.assertEqual(json.loads(row[0])['disposition'],'reject')
             self.assertEqual(host.launches,1)
             self.assertEqual(restored.db.execute("SELECT count(*) FROM research_events WHERE state='opinion-consumed'").fetchone()[0],1)
+
+    def test_crash_before_primary_creation_can_use_host_atomic_ensure(self):
+        import json
+        from hashlib import sha256
+        with tempfile.TemporaryDirectory() as folder:
+            h=ResearchHandoff(Path(folder)/'catalog',lambda:1000)
+            self.addCleanup(h.db.close)
+            spec=dict(task='critic',experiment='e',cycle='cycle',producer='writer',pool='independent',
+                      evidence='paired.json',contract='v1',on_pass='continue',on_reject='repair',
+                      authorization='cpu',takeover=True,dependencies=[],opinion_mission='V5')
+            h.submit(spec)
+            opinion=dict(decision='repair',reason='check horizon')
+            h._set('critic','repair','check horizon',opinion)
+            key=sha256(json.dumps([spec,opinion],sort_keys=True,separators=(',',':')).encode()).hexdigest()
+            with h.db:
+                h.db.execute('INSERT INTO research_opinion_consumption VALUES(?,?,NULL)',('critic',key))
+            class Host:
+                calls=0
+                def valid(self,*args):return True
+                def lookup_opinion_consumption(self,*args):return None
+                def consume_opinion(self,*args):raise AssertionError('must reconcile by original key')
+                def ensure_opinion_consumption(self,k,s,r):
+                    self.calls+=1
+                    return dict(intent=k,mission='V5',consumer_session='recovered',disposition='adapt',
+                                reason='horizon differs',next_task='compare equal steps',evidence=['paired.json'])
+                def verify_opinion_consumption(self,k,s,r,answer):return k==key
+            host=Host()
+            self.assertEqual(h.advance('critic',host),'repair')
+            self.assertEqual(h.advance('critic',host),'repair')
+            self.assertEqual(host.calls,1)

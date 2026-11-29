@@ -165,6 +165,11 @@ class ResearchHandoff:
                 response = host.consume_opinion(key, spec, opinion)
             else:
                 response = host.lookup_opinion_consumption(key, spec)
+                ensure = getattr(host, 'ensure_opinion_consumption', None)
+                if response is None and callable(ensure):
+                    # Only a trusted adapter with atomic claim-or-reconcile semantics
+                    # exposes ensure. A bare negative lookup is never retry authority.
+                    response = ensure(key, spec, opinion)
             if response is None:
                 return 'awaiting-opinion-receipt'
             if (not isinstance(response, dict) or response.get('intent') != key
