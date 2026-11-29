@@ -430,6 +430,29 @@ class SourceRecovery(unittest.TestCase):
             self.assertTrue(host.wake_ready(contract))
             self.assertEqual(host.dispatch_endpoint.call_count,2)
 
+    def test_observation_expiry_replaces_armed_heartbeat_and_preserves_intent(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.c = dict(deadline_epoch=10,supervisor='host',poll_seconds=30)
+            host.registered_intent = Mock(return_value='original')
+            host.outbox = Mock()
+            host.outbox.advance.return_value = 'armed'
+            host.review_retry_at = 12
+            now = [9]
+            def sleep(seconds):
+                self.assertEqual(seconds,1)
+                now[0] += seconds
+            with patch('scripts.supervise_training_continuation.time.time',side_effect=lambda:now[0]), patch(
+                    'scripts.supervise_training_continuation.time.sleep',side_effect=sleep):
+                with self.assertRaises(TimeoutError):
+                    host.serve()
+            status = json.loads((host.folder/'service.json').read_bytes())
+            self.assertEqual((status['state'],status['intent'],status['review_retry_at']),
+                             ('observation-expired','original',12))
+            host.outbox.consume.assert_not_called()
+
     def test_failed_training_persists_status_without_dispatch_or_critic(self):
         import time
         from unittest.mock import Mock

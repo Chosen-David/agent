@@ -586,7 +586,16 @@ class TrainingHost:
                         atomic_json(self.folder/'service.json',status)
                     return
             atomic_json(self.folder/'service.json',status)
-            time.sleep(1 if status['state']=='waiting-for-source' else self.c['poll_seconds'])
+            interval = 1 if status['state']=='waiting-for-source' else self.c['poll_seconds']
+            time.sleep(min(interval,max(0,deadline-time.time())))
+        # Expiry ends this observer's responsibility. Preserve the continuation
+        # for reconciliation and replace the obsolete live heartbeat on disk.
+        expired = dict(service=process_identity(os.getpid()),at=time.time(),deadline_epoch=deadline,
+                       state='observation-expired',intent=intent,
+                       recovery='Reconcile the source, pinned job and original successor receipt before resuming supervision.')
+        if self.review_retry_at:
+            expired['review_retry_at'] = self.review_retry_at
+        atomic_json(self.folder/'service.json',expired)
         raise TimeoutError('host observation window expired; reconcile retained intent')
 
 
