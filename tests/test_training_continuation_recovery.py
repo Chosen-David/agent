@@ -27,6 +27,34 @@ class SourceRecovery(unittest.TestCase):
         host.consumer.ensure_opinion_consumption.assert_not_called()
         host.consumer.pending_endpoint.assert_not_called()
 
+    def test_post_ack_reconciliation_requires_original_owner_job_and_verified_receipt(self):
+        from unittest.mock import Mock
+        from scripts.supervise_training_continuation import SuccessorReconciliationError
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.admission = Admission(Store(host.folder/'db'))
+            host.scope = ('project','mission')
+            host.c = {'supervisor':'supervisor'}
+            host.attempt_ref = {'claim':'job'}
+            host.verify_successor_delivery = Mock(return_value=True)
+            Continuations(host.admission.store,*host.scope)
+            self.assertEqual(host.reconcile_retired_followup(),'waiting-for-source')
+            (host.folder/'intent.json').write_text(json.dumps(dict(source='source',intent='key')))
+            with host.admission.store.transaction() as db:
+                db.execute('INSERT INTO mission_continuations VALUES(?,?,?,?,?,?,?,?,?)',
+                    (*host.scope,'source','key',json.dumps({'external_jobs':['job']}),'armed',
+                     'supervisor',None,None))
+            self.assertEqual(host.reconcile_retired_followup(),'waiting-for-original-receipt')
+            host.verify_successor_delivery.assert_not_called()
+            with host.admission.store.transaction() as db:
+                db.execute("UPDATE mission_continuations SET state='consumed',session='s',receipt='{}'")
+            self.assertEqual(host.reconcile_retired_followup(),'consumed')
+            host.verify_successor_delivery.assert_called_once_with('key','s',{'external_jobs':['job']},{})
+            host.attempt_ref['claim'] = 'other'
+            with self.assertRaises(SuccessorReconciliationError):
+                host.reconcile_retired_followup()
+
     def test_verified_retirement_successor_enqueues_before_ack(self):
         from unittest.mock import Mock
         host = TrainingHost.__new__(TrainingHost)

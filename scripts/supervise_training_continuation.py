@@ -279,6 +279,29 @@ class TrainingHost:
         self.record_followup(key,revision,response)
         return True
 
+    def reconcile_retired_followup(self):
+        """Recover the task from an acknowledged native successor, with no new invocation."""
+        marker = self.folder/'intent.json'
+        if not marker.exists():
+            return 'waiting-for-source'
+        binding = read(marker)
+        key = binding['intent']
+        with self.admission.store.transaction() as db:
+            row = db.execute("""SELECT source,session,contract,state,receipt,supervisor
+                FROM mission_continuations WHERE project=? AND mission=? AND intent=?""",
+                (*self.scope,key)).fetchone()
+        if row is None or row['source'] != binding['source'] or row['supervisor'] != self.c['supervisor']:
+            raise SuccessorReconciliationError('continuation owner or source differs')
+        if row['state'] != 'consumed':
+            return 'waiting-for-original-receipt'
+        contract = json.loads(row['contract'])
+        if self.attempt_ref['claim'] not in contract['external_jobs']:
+            raise SuccessorReconciliationError('continuation references another external job')
+        response = json.loads(row['receipt'])
+        if not self.verify_successor_delivery(key,row['session'],contract,response):
+            raise SuccessorReconciliationError('historical successor receipt failed verification')
+        return 'consumed'
+
     def reconcile_review_dispatch(self, incident):
         """Watchdog lookup for a completed critic whose delivery ACK was lost."""
         return self._read_review(expected_incident=incident)
@@ -469,7 +492,7 @@ class TrainingHost:
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint','reconcile_endpoint'])
+    parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint','reconcile_endpoint','reconcile_retired_followup'])
     parser.add_argument('config',type=Path)
     args=parser.parse_args()
     folder=args.config.resolve().parent
