@@ -340,6 +340,39 @@ class SourceRecovery(unittest.TestCase):
             self.assertEqual(host.successor_graph_changes('first',[1,1]), changes)
             self.assertEqual(host.successor_graph_changes('second',[1,1])['through'], 3)
 
+    def test_registered_versions_deliver_their_original_evidence_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp)/'ledger')
+            host = TrainingHost.__new__(TrainingHost)
+            host.scope = ('p','m')
+            host.admission = Admission(store)
+            host.c = dict(cycle='cycle')
+            host.approved_contract = lambda revision: dict(acceptance='original')
+            authorize(store,*host.scope,'goal-driven','ticket')
+            record_contract(store,*host.scope,dict.fromkeys(CONTRACT_FIELDS,'ticket'),
+                            expected_revision=0,approval='ticket',verify_approval=lambda *args:True)
+            outbox = Continuations(store,*host.scope)
+            graph = outbox.graph
+            graph.append('q','question','measure loss',links={},basis=(1,0))
+            contract = dict(basis=[1,1], nodes=['q'], completed=[], evidence=[], unresolved=['loss'],
+                            external_jobs=['job'], target_role='primary', worktree='/tree',
+                            commit='sha', task='trial', next_task='read endpoint', wake_condition='exit')
+            intents = [outbox.prepare(str(version),dict(contract,successor_context_version=version))
+                       for version in (1,2,3)]
+            graph.append('trial','experiment','measure',links={'tests':['q']},basis=(1,1))
+            graph.append('result','evidence','negative',links={'observed_in':['trial']},
+                         basis=(1,2),source='raw:trial')
+            graph.append('stop','decision','drop trial',links={'about':['q'],'based_on':['result']},
+                         basis=(1,3),action='prune')
+            handoffs = [host.spec(intent)['handoff'] for intent in intents]
+            self.assertNotIn('graph_changes',handoffs[0])
+            v2, v3 = [handoff['graph_changes']['nodes'] for handoff in handoffs[1:]]
+            self.assertEqual([node['id'] for node in v3], ['trial','result','stop'])
+            self.assertNotIn('source',v2[1])
+            self.assertNotIn('action',v2[2])
+            self.assertEqual(v3[1]['source'],'raw:trial')
+            self.assertEqual(v3[2]['action'],'prune')
+
     def test_new_successor_packet_preserves_unresolved_work_and_legacy_digest(self):
         from unittest.mock import Mock
         host = TrainingHost.__new__(TrainingHost)
