@@ -38,7 +38,7 @@ def profile(paths, *, prefix_bytes=None):
                 record = json.loads(line)
                 last_at = record.get('timestamp')
                 kind, data = record['type'], record['payload']
-                if kind == 'session_meta':
+                if kind == 'session_meta' and thread is None:
                     thread = data['id']
                 elif kind == 'response_item':
                     label = data.get('role', 'runtime')+'/'+data['type']
