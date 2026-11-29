@@ -23,6 +23,14 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
 
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 class CPUReproduction:
     def __init__(self, directory, proposal, script, script_sha256, result_sha256, timeout, input_sha256=None):
         self.directory = Path(directory).resolve(strict=True)
@@ -51,6 +59,7 @@ class CPUReproduction:
         target = self.directory / self.proposal_digest
         receipt = target/'receipt.json'
         if receipt.exists():
+            sync_directory(target)
             return json.loads(receipt.read_bytes())
         lease = target.with_suffix('.launch-lock')
         if target.exists() and not lease.exists():
@@ -64,6 +73,7 @@ class CPUReproduction:
             if receipt.exists():
                 return json.loads(receipt.read_bytes())
             target.mkdir(mode=0o700,exist_ok=True)
+            sync_directory(self.directory)
             if any(target.iterdir()):
                 raise RuntimeError('CPU producer left artifacts without a receipt; reconcile original output')
             # The helper inherits the same locked file description before the
@@ -94,8 +104,12 @@ def calculate(target, binding):
     except (OSError, ValueError) as error:
         status.update(returncode=1, error=str(error))
     tmp = target/'receipt.tmp'
-    tmp.write_bytes(canonical(status))
+    with tmp.open('wb') as stream:
+        stream.write(canonical(status))
+        stream.flush()
+        os.fsync(stream.fileno())
     tmp.replace(target/'receipt.json')
+    sync_directory(target)
 
 
 def run_producer(target, binding, status):
@@ -107,6 +121,8 @@ def run_producer(target, binding, status):
     # Execute the checked bytes while retaining __file__ for source-relative inputs.
     runner = "import sys;p=sys.argv[1];exec(compile(sys.stdin.buffer.read(),p,'exec'),{'__name__':'__main__','__file__':p})"
     with (target/'result.json').open('xb') as output, (target/'stderr').open('xb') as errors:
+        # Persist launch evidence before the producer can cause any effects.
+        sync_directory(target)
         with subprocess.Popen([sys.executable,'-I','-c',runner,str(script)],stdin=subprocess.PIPE,
                               stdout=output,stderr=errors) as child:
             status['producer_pid'] = child.pid
@@ -116,6 +132,8 @@ def run_producer(target, binding, status):
                 child.kill()
                 child.communicate()
             status['returncode'] = child.returncode
+        os.fsync(output.fileno())
+        os.fsync(errors.fileno())
     if status['returncode']==0:
         verify_inputs(binding)
         status['json_sha256'] = digest(canonical(json.loads((target/'result.json').read_bytes())))
