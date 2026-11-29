@@ -147,10 +147,32 @@ def successor_trials(trials):
             '<th>输出</th><th>通过判据</th></tr></thead><tbody>'+''.join(rows)+'</tbody></table></details>')
 
 
+def regression_history(db, projects):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='harness_regression_replays'").fetchone():
+        return ''
+    groups = []
+    for project in sorted(set(projects)):
+        records = db.execute("""SELECT signature, test, fixture FROM harness_regressions
+                                WHERE project=? ORDER BY signature""", (project,))
+        for signature, test, fixture in records:
+            attempts = db.execute("""SELECT baseline,candidate,candidate_rc,digest,path
+                FROM harness_regression_replays WHERE project=? AND signature=? ORDER BY rowid""",
+                (project,signature))
+            rows = ''.join(f'<tr><td><code>{escape(base[:12])}</code></td><td><code>{escape(candidate[:12])}</code></td>'
+                           f'<td>{rc}</td><td>{escape(Path(path).name)}<br><code>{escape(digest)}</code></td></tr>'
+                           for base,candidate,rc,digest,path in attempts)
+            groups.append(f'<details><summary>{escape(signature)}</summary><p>{escape(project)} · {escape(test)}</p>'
+                          f'<p>输入 SHA-256 <code>{escape(fixture)}</code></p><table><thead><tr>'
+                          '<th>复现失败的基线</th><th>候选版本</th><th>候选退出码</th><th>回执与 SHA-256</th>'
+                          f'</tr></thead><tbody>{rows}</tbody></table></details>')
+    return '<details><summary>已登记的 Harness 回归回放</summary>'+''.join(groups)+'</details>' if groups else ''
+
+
 def render(ledger, catalog, scopes, trials):
     cards = []
     with closing(sqlite3.connect(ledger.resolve(strict=True).as_uri()+'?mode=ro',uri=True)) as db:
         db.execute('BEGIN')
+        history = regression_history(db, [project for project,_ in scopes])
         for project,mission in scopes:
             snap = read_view_snapshot(db,MissionGraph(None,project,mission))
             snap.update(registry_view(snap,catalog))
@@ -242,7 +264,7 @@ def render(ledger, catalog, scopes, trials):
                      '<a href="../../agent_doc/results/mission-v4-v5-registry/graph-rollback.json">'
                      '原始观测、哈希与独立核验</a></details>')
     return ('<section id="production-snapshot"><h2>生产 Mission 与上下文试验快照</h2>'
-            +''.join(cards)+rollback_view+development_usage(trials)+v4_timer_trials(trials)+successor_trials(trials)+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
+            +''.join(cards)+history+rollback_view+development_usage(trials)+v4_timer_trials(trials)+successor_trials(trials)+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
             '<p>同一开发题的重复试验，输入为各阶段服务端计数。通过率仅适用于该题。</p>'
             '<table><thead><tr><th>方案</th><th>试验数</th><th>输入中位数</th><th>输入范围</th>'
             '<th>缓存输入中位数</th><th>非缓存输入中位数</th><th>输出中位数</th>'
