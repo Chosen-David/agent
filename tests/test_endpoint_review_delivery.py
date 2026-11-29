@@ -45,7 +45,7 @@ class EndpointDelivery(unittest.TestCase):
                 self.assertEqual(role,'critic')
                 review['incidence'] = incident
                 child = root/'child'
-                child.write_text("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\nsys.stdin.read()\n"
+                child.write_text("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\nPath('out/prompt.bin').write_bytes(sys.stdin.buffer.read())\n"
                                  +"Path('out/review.json').write_text("+repr(json.dumps(review))+")\n")
                 child.chmod(0o700)
                 with patch('agent_runtime.worker_preflight.check',return_value='workspace-write'), \
@@ -54,6 +54,12 @@ class EndpointDelivery(unittest.TestCase):
                         contract_revision=1,codex=child,project=scope[0],mission=scope[1],cycle='training',
                         primary='primary',budget=None,tokens=10,final_reserve=0,root=root,basis={},request={},objective='fixture')
                 self.assertEqual(result,0)
+                received = (Path(critic['output'])/'prompt.bin').read_bytes()
+                with admission.store.transaction() as db:
+                    record = json.loads(db.execute('SELECT process_record FROM agent_claims WHERE identity=?',
+                                                   (critic['identity'],)).fetchone()[0])
+                self.assertEqual(record['prompt_utf8_bytes'],len(received))
+                self.assertEqual(record['prompt_sha256'],hashlib.sha256(received).hexdigest())
                 raise ConnectionError('lost watchdog acknowledgement')
             sample = dict(event='completion_claim',goal_state='unfinished',external_block=False,
                           active_consumer=False,evidence_sha256=digest,mission=scope[1])

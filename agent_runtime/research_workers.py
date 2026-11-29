@@ -188,6 +188,7 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
     prompt = json.dumps({'task': worker['task'], 'objective': objective,
                          'worktree': worker['worktree'], 'output': worker['output'],
                          'basis': json.loads(packet['payload'])}, ensure_ascii=False)
+    prompt_bytes = prompt.encode('utf-8')
     output = Path(worker['output']).resolve()
     tree = Path(worker['worktree']).resolve(strict=True)
     if not output.is_relative_to(tree):
@@ -220,13 +221,14 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
             with fence:
                 if 'expected_head' in worker and git(tree,'rev-parse','HEAD') != worker['expected_head']:
                     raise PermissionError('worktree commit changed after admission')
-                process = subprocess.Popen(argv, stdin=subprocess.PIPE, text=True, stdout=events, cwd=tree)
-    except OSError:
+                process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=events, cwd=tree)
+    except Exception:
         if process is None:
             admission.settle(identity, 0, outcome='not_started')
         raise
     # Interruption after spawn may leave external work running. Preserve its claim.
-    record = {'contract_revision': contract_revision, 'pid': process.pid, 'event_path': str(event_path), 'mode': mode,
+    record = {'prompt_utf8_bytes': len(prompt_bytes), 'prompt_sha256': hashlib.sha256(prompt_bytes).hexdigest(),
+              'contract_revision': contract_revision, 'pid': process.pid, 'event_path': str(event_path), 'mode': mode,
               'boot': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
     # Keep the original PID incarnation for restart reconciliation.
     try:
@@ -234,7 +236,7 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
     except FileNotFoundError:
         pass
     admission.record_process(identity, record)
-    process.communicate(prompt)
+    process.communicate(prompt_bytes)
     admission.record_process(identity, dict(record, returncode=process.returncode))
     from .token_usage import worker_turn_usage
     try:
