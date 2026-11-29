@@ -78,48 +78,40 @@ def short_appserver_usage(events, thread_id, turn_id):
             'scope': 'one no-tool inference turn; cache not subtracted; development/this chat excluded'}
 
 def _fresh_cli_usage(lines, *, allow_tools):
-    events = []
+    phase = 'new'
+    thread_id = None
+    usage = None
     for line in lines:
         try:
-            value = json.loads(line)
+            event = json.loads(line)
         except (ValueError, TypeError) as exc:
             raise ValueError('damaged stdout JSONL; stderr must be captured separately') from exc
-        if not isinstance(value,dict) or not isinstance(value.get('type'),str):
+        if not isinstance(event, dict) or not isinstance(event.get('type'), str):
             raise ValueError('invalid stdout event')
-        events.append(value)
-    phase = 'new'
-    for event in events:
         kind = event['type']
         if kind == 'thread.started' and phase == 'new':
+            thread_id = event.get('thread_id')
             phase = 'thread'
         elif kind == 'turn.started' and phase == 'thread':
             phase = 'turn'
         elif kind == 'turn.completed' and phase == 'turn':
+            usage = event.get('usage')
             phase = 'done'
         elif kind.startswith('item.') and phase == 'turn':
-            pass
+            if not allow_tools and _usage_object(event.get('item', {}), 'probe item').get('type') not in ('agent_message','reasoning'):
+                raise ValueError('probe executed tools or other work; bounded no-tool accounting is invalid')
         else:
             raise ValueError('unexpected or out-of-order event; require one fresh complete turn')
     if phase != 'done':
         raise ValueError('incomplete fresh turn')
-    starts = [e for e in events if e.get('type') == 'thread.started']
-    turns = [e for e in events if e.get('type') == 'turn.completed']
-    if (len(starts) != 1 or len(turns) != 1 or
-            sum(e.get('type') == 'turn.started' for e in events) != 1 or
-            any(e.get('type') in ('error','turn.failed') for e in events)):
-        raise ValueError('need one successful fresh server turn; no resumed/cumulative snapshots')
-    if not allow_tools and any(e.get('type','').startswith('item.') and
-           _usage_object(e.get('item',{}), 'probe item').get('type') not in ('agent_message','reasoning') for e in events):
-        raise ValueError('probe executed tools or other work; bounded no-tool accounting is invalid')
-    usage = turns[0].get('usage', {})
     required = ('input_tokens','cached_input_tokens','output_tokens')
     if not isinstance(usage,dict) or any(type(usage.get(k)) is not int or usage[k] < 0 for k in required):
         raise ValueError('missing/noninteger server token usage')
     if usage['cached_input_tokens'] > usage['input_tokens']:
         raise ValueError('cached input must be a subset, not extra tokens')
-    if not isinstance(starts[0].get('thread_id'),str) or not starts[0]['thread_id']:
+    if not isinstance(thread_id,str) or not thread_id:
         raise ValueError('missing fresh thread identity')
-    return {'thread_id':starts[0]['thread_id'], 'input_tokens':usage['input_tokens'],
+    return {'thread_id':thread_id, 'input_tokens':usage['input_tokens'],
             'cached_input_tokens':usage['cached_input_tokens'], 'output_tokens':usage['output_tokens'],
             'total_tokens':usage['input_tokens'] + usage['output_tokens'],
             'source':'Codex fresh single turn.completed server usage',

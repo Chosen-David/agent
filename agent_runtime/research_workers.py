@@ -235,15 +235,17 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
         record['start_ticks'] = Path(f'/proc/{process.pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
     except FileNotFoundError:
         pass
-    admission.record_process(identity, record)
+    admission.record_process(identity, record.copy())
     process.communicate(prompt_bytes)
-    admission.record_process(identity, dict(record, returncode=process.returncode))
+    record['returncode'] = process.returncode
     from .token_usage import worker_turn_usage
     try:
         with event_path.open() as evidence:
-            used = worker_turn_usage(evidence)['total_tokens']
+            record['usage'] = worker_turn_usage(evidence)
+            used = record['usage']['total_tokens']
     except (ValueError, OSError):
         used = None
+    admission.record_process(identity, record.copy())
     if process.returncode:
         if reconcile_failure is not None and reconcile_failure(output, process.returncode) is True:
             admission.settle(identity, used, outcome='failed')
