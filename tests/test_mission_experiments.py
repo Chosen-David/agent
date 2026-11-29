@@ -81,3 +81,10 @@ class FollowupRegistryView(unittest.TestCase):
             packet = compile_packet(snapshot,focus=[],role='primary')
             self.assertEqual([t['task'] for t in packet['followup_tasks']],['current'])
             self.assertNotIn('followup_tasks',compile_packet(snapshot,focus=[],role='critic'))
+
+            with handoff.db:
+                handoff.db.execute("UPDATE research_followup_tasks SET state='completed' WHERE task='current'")
+                handoff.db.execute("INSERT INTO research_followup_results VALUES('current','{}','bad JSON')")
+            snapshot.update(registry_view(snapshot,path))
+            unresolved, = compile_packet(snapshot,focus=[],role='primary')['followup_tasks']
+            self.assertEqual((unresolved['state'],unresolved['recorded_state']),('unverified','completed'))

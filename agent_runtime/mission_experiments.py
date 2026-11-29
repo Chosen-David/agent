@@ -10,6 +10,7 @@ from pathlib import Path
 import sqlite3
 
 from .experiment_catalog import fingerprint
+from .research_handoff import retained_receipt
 
 
 @contextmanager
@@ -72,9 +73,11 @@ def registry_view(snapshot, database):
             for row in rows:
                 task = dict(row)
                 receipt = task.pop('receipt')
-                if receipt is not None:
+                result_ref = retained_receipt(receipt)
+                if task['state'] == 'completed' and result_ref is None:
+                    task.update(state='unverified', recorded_state='completed')
+                if isinstance(receipt,str):
                     task['receipt_sha256'] = hashlib.sha256(receipt.encode()).hexdigest()
-                    result_ref = json.loads(receipt)
                     if isinstance(result_ref, dict):
                         task['result_reference'] = {k:result_ref[k] for k in ('path','sha256','scope','verifier')
                                                     if isinstance(result_ref.get(k), str)}

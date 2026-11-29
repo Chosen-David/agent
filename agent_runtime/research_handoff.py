@@ -12,6 +12,14 @@ import sqlite3
 import time
 
 
+def retained_receipt(raw):
+    """Return the settled JSON value, or None when its evidence needs reconciliation."""
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+
+
 class ResearchHandoff:
     def __init__(self,database,clock=time.time):
         self.path=Path(database).resolve()
@@ -184,13 +192,9 @@ class ResearchHandoff:
             if row['state']=='completed':
                 receipt = self.db.execute('SELECT receipt FROM research_followup_results WHERE task=?',
                                           (task,)).fetchone()
-                if receipt is None or receipt['receipt'] is None:
+                if receipt is None or retained_receipt(receipt['receipt']) is None:
                     return 'unverified'
-                try:
-                    settled = json.loads(receipt['receipt'])
-                except (TypeError, ValueError):
-                    return 'unverified'
-                return 'completed' if settled is not None else 'unverified'
+                return 'completed'
             proposal = dict(row)
             proposal.pop('state')
             proposal['evidence'] = json.loads(proposal['evidence'])
