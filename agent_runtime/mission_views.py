@@ -202,6 +202,19 @@ def evidence_index(packet):
     return index
 
 
+def graph_delta(packet, *, since, state_sha256):
+    """Return appended in-scope nodes from the pinned destination snapshot."""
+    if not state_sha256 or state_sha256 != packet['state_sha256']:
+        raise ValueError('graph delta requires matching snapshot digest')
+    head = packet['basis'][1]
+    if type(since) is not int or not 0 <= since <= head:
+        raise ValueError('invalid starting graph revision')
+    return dict(project=packet['project'], mission=packet['mission'], role=packet['role'],
+                focus=packet['focus'], basis=packet['basis'], state_sha256=state_sha256,
+                since_graph_revision=since,
+                nodes=[node for node in packet['nodes'] if node['revision'] > since])
+
+
 def retrieve_nodes(packet, ids, *, state_sha256):
     if not state_sha256 or packet['state_sha256'] != state_sha256:
         raise ValueError('evidence lookup requires matching snapshot digest')
@@ -295,12 +308,15 @@ def main():
     parser.add_argument('--role', required=True, choices=('primary', 'executor', 'critic'))
     parser.add_argument('--training-registry', type=Path)
     parser.add_argument('--focus', action='append', default=[])
-    parser.add_argument('--format', choices=('packet', 'html', 'both', 'index', 'evidence'), default='packet')
+    parser.add_argument('--format', choices=('packet', 'html', 'both', 'index', 'evidence', 'graph-delta'), default='packet')
     parser.add_argument('--id', action='append', default=[])
     parser.add_argument('--state-sha256')
+    parser.add_argument('--since-graph-revision', type=int)
     parser.add_argument('--from-packet', type=Path, help='retrieve from the archived role-scoped packet')
     parser.add_argument('--packet-sha256', help='packet digest from the original evidence index')
     args = parser.parse_args()
+    if (args.format == 'graph-delta') != (args.since_graph_revision is not None):
+        parser.error('graph-delta requires --since-graph-revision')
     if args.from_packet is not None or args.packet_sha256 is not None:
         if (args.format != 'evidence' or args.training_registry or not args.from_packet or
                 not args.packet_sha256 or not args.state_sha256):
@@ -316,7 +332,9 @@ def main():
         from .mission_experiments import registry_view
         snapshot.update(registry_view(snapshot, args.training_registry))
     packet = compile_packet(snapshot, focus=args.focus, role=args.role)
-    if args.format == 'evidence':
+    if args.format == 'graph-delta':
+        print(_encoded(graph_delta(packet,since=args.since_graph_revision,state_sha256=args.state_sha256)))
+    elif args.format == 'evidence':
         print(_encoded(retrieve_nodes(packet,args.id,state_sha256=args.state_sha256)))
     elif args.format == 'index':
         print(_encoded(evidence_index(packet)))

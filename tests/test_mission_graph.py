@@ -249,6 +249,14 @@ class MissionGraphTests(unittest.TestCase):
         g.append('paired','evidence','three blocks reversed',links={'observed_in':['e']},
                  source='registry:paired',basis=(1,5))
         packet=compile_packet(g.snapshot(),focus=['h'],role='critic')
+        from agent_runtime.mission_views import graph_delta
+        delta = graph_delta(packet, since=3, state_sha256=packet['state_sha256'])
+        self.assertEqual([node['id'] for node in delta['nodes']], ['r','paired'])
+        self.assertEqual(graph_delta(packet, since=6, state_sha256=packet['state_sha256'])['nodes'], [])
+        with self.assertRaisesRegex(ValueError, 'revision'):
+            graph_delta(packet, since=7, state_sha256=packet['state_sha256'])
+        with self.assertRaisesRegex(ValueError, 'digest'):
+            graph_delta(packet, since=3, state_sha256='obsolete')
         idx=evidence_index(packet)
         self.assertNotIn('summary',next(n for n in idx['catalog'] if n['id']=='paired'))
         focused=evidence_index(compile_packet(g.snapshot(),focus=['paired'],role='executor'))
