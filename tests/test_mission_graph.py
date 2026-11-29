@@ -78,3 +78,49 @@ class MissionGraphTests(unittest.TestCase):
                  source='registry:ungraded', basis=(1, 5))
         by_experiment, _ = compile_views(g.snapshot(), focus=['e'], role='executor')
         self.assertIn('inconclusive', [n['id'] for n in by_experiment['nodes']])
+
+    def test_exhaustion_requires_negative_target_and_complete_research(self):
+        from agent_runtime.mission_outcomes import obligations,transition
+        g=self.graph
+        def submit(report, state='RESEARCH_EXHAUSTED', verifier=lambda *_:True):
+            return transition(g,state,event='review-1',basis=(1,0),expected_revision=0,report=report,verify=verifier)
+        self.assertEqual(g.snapshot()['outcome']['status'],'IN_PROGRESS')
+        report={'reason':'no more queued experiments','coverage':{},'review':'independent-1'}
+        with self.assertRaisesRegex(ValueError,'incomplete'):
+            submit(report)
+        for key in obligations(g.snapshot()['contract']):
+            report['coverage'][key]={'finding':'satisfied','references':['verified-run']}
+        with self.assertRaisesRegex(ValueError,'negative finding'):
+            submit(report)
+        report['coverage']['targets/0']['finding']='unsupported'
+        with self.assertRaisesRegex(ValueError,'unsatisfied'):
+            submit(report,'ACHIEVED')
+        with self.assertRaises(PermissionError):
+            submit(report,verifier=lambda *_:False)
+        self.assertEqual(submit(report),1)
+        self.assertEqual(submit(report),1)
+        self.assertEqual(g.snapshot()['outcome']['status'],'RESEARCH_EXHAUSTED')
+        with self.assertRaisesRegex(ValueError,'terminal mission'):
+            g.append('q','question','keep running',links={},basis=(1,0))
+
+    def test_resource_wait_resume_and_revision_fences(self):
+        from agent_runtime.mission_outcomes import transition
+        g=self.graph
+        def move(status,event,revision,report):
+            return transition(g,status,event=event,basis=(1,0),expected_revision=revision,
+                              report=report,verify=lambda *_:True)
+        with self.assertRaisesRegex(ValueError,'blocker'):
+            move('BLOCKED_RESOURCE','limit',0,{'reason':'budget exceeded'})
+        move('BLOCKED_RESOURCE','limit',0,dict(reason='provider rate limit',blocker_evidence='HTTP-429',
+                                               wake_condition='Retry-After deadline'))
+        self.assertEqual(g.snapshot()['outcome']['status'],'BLOCKED_RESOURCE')
+        with self.assertRaisesRegex(ValueError,'stale'):
+            move('IN_PROGRESS','resume',0,dict(reason='service restored'))
+        move('IN_PROGRESS','resume',1,dict(reason='provider receipt'))
+        move('CANCELLED','cancel',2,dict(reason='authenticated user cancellation'))
+        with self.assertRaisesRegex(ValueError,'terminal mission'):
+            move('IN_PROGRESS','unexpected',3,dict(reason='new work'))
+        revised=dict(g.snapshot()['contract'],scope='user authorized a new phase')
+        record_contract(g.store,'p','m',revised,expected_revision=1,approval='amend',
+                        verify_approval=lambda *_:True)
+        self.assertEqual(g.snapshot()['outcome'],dict(status='IN_PROGRESS',revision=3,event=None))

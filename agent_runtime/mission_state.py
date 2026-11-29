@@ -5,6 +5,8 @@ proposal does not launch a job, approve a result, or consume a resource lease.
 """
 import json
 
+from . import mission_outcomes
+
 
 # Edges point from the newly recorded assertion to prior assertions.
 RELATIONS = {
@@ -24,6 +26,7 @@ ACTIONS = {'prune', 'expand', 'investigate'}
 
 
 def migrate(db):
+    mission_outcomes.migrate(db)
     db.execute("""CREATE TABLE IF NOT EXISTS mission_graph_events (
         project TEXT NOT NULL, mission TEXT NOT NULL, revision INTEGER NOT NULL,
         contract_revision INTEGER NOT NULL, node TEXT NOT NULL, kind TEXT NOT NULL,
@@ -72,6 +75,8 @@ class MissionGraph:
                 if tuple(prior) == (basis[1]+1, basis[0], kind, payload):
                     return prior[0]
                 raise ValueError('node identity already bound')
+            if mission_outcomes.current(db, self.scope, contract[0])['status'] in mission_outcomes.TERMINAL:
+                raise ValueError('terminal mission requires an authorized contract revision')
             head = db.execute("""SELECT coalesce(max(revision),0) FROM mission_graph_events
                 WHERE project=? AND mission=?""", self.scope).fetchone()[0]
             if tuple(basis) != (contract[0], head):
@@ -109,5 +114,6 @@ class MissionGraph:
                 for target in entry['links']['about']:
                     frontier[target] = entry['action'] != 'prune'
         return dict(project=self.scope[0], mission=self.scope[1], contract=json.loads(contract),
+                    outcome=mission_outcomes.current(db, self.scope, contract_revision),
                     basis=(contract_revision, len(nodes)), nodes=nodes, prior_contract_decisions=prior_decisions,
                     frontier=[key for key, active in frontier.items() if active])

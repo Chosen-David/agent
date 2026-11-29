@@ -49,6 +49,8 @@ def compile_views(snapshot, *, focus, role):
     experiments = snapshot.get('experiment_observations', {})
     if experiments:
         packet['experiment_observations'] = {k:v for k,v in experiments.items() if k in selected}
+    if 'outcome' in snapshot:
+        packet['outcome'] = snapshot['outcome']
     def escape(value):
         return html.escape(str(value), quote=True)
     def details(title, body):
@@ -70,7 +72,7 @@ def compile_views(snapshot, *, focus, role):
 <style>body{{max-width:60rem;margin:4vw auto;padding:1rem;font:1rem/1.55 system-ui;color:#193233}}
 summary{{cursor:pointer;font-weight:600}}details{{border-top:1px solid #bdcbc7;padding:.8rem 0}}
 dt{{font-weight:600}}dd{{margin:0 0 .5rem}}footer{{overflow-wrap:anywhere}}</style>
-<main><h1>{title}</h1>{details('Mission contract','<dl>'+contract+'</dl>')}
+<main><h1>{title}</h1><p>{escape(snapshot.get('outcome', {}).get('status','IN_PROGRESS'))}</p>{details('Mission contract','<dl>'+contract+'</dl>')}
 <h2>Research frontier</h2><p>{escape(', '.join(snapshot['frontier']))}</p>
 <h2>Research graph</h2>{''.join(articles)}</main>
 <footer>State revision {escape(snapshot['basis'])} · SHA-256 {state_hash}</footer></html>"""
