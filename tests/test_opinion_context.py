@@ -111,6 +111,11 @@ class OpinionContext(unittest.TestCase):
         self.assertNotIn('summary',entries['old'])
         self.assertEqual(entries['limit']['summary'],'limit')
         self.assertEqual(entries['paired']['summary'],'paired')
+        focused = evidence_index(dict(nodes=nodes, role='executor', focus=['prior']))
+        summaries = {node['id']: node.get('summary') for node in focused['catalog']}
+        self.assertEqual(summaries['old'], 'old')
+        self.assertEqual(summaries['limit'], 'limit')
+        self.assertEqual(summaries['paired'], 'paired')
 
     def test_list_reference_roundtrips_mixed_values_and_repeated_fields(self):
         from agent_runtime.mission_views import session_input
