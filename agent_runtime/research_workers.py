@@ -25,7 +25,10 @@ def inspect_workers(workers):
         branch=git(tree,'symbolic-ref','--short','HEAD')
         if tree!=Path(git(tree,'rev-parse','--show-toplevel')).resolve() or branch!=worker['branch']:
             raise ValueError('worktree root or branch differs from task assignment')
-        record=dict(worker,worktree=str(tree),output=str(output),head=git(tree,'rev-parse','HEAD'))
+        head = git(tree,'rev-parse','HEAD')
+        if worker.get('expected_head',head) != head:
+            raise ValueError('assigned worktree commit differs from expected revision')
+        record=dict(worker,worktree=str(tree),output=str(output),head=head)
         for prior in records:
             if any(prior[k]==record[k] for k in ('identity','task','branch')):
                 raise ValueError('duplicate worker, task or branch')
@@ -195,6 +198,8 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
         with event_path.open('x') as events:
             fence = start_fence(admission.store,project,mission,bound_revision=contract_revision) if mission else nullcontext()
             with fence:
+                if 'expected_head' in worker and git(tree,'rev-parse','HEAD') != worker['expected_head']:
+                    raise PermissionError('worktree commit changed after admission')
                 process = subprocess.Popen(argv, stdin=subprocess.PIPE, text=True, stdout=events, cwd=tree)
     except OSError:
         if process is None:

@@ -30,6 +30,10 @@ class EndpointDelivery(unittest.TestCase):
                                 'commit','-q','--allow-empty','-m','fixture'],check=True)
                 return dict(identity=name,task=name,worktree=str(tree),branch='test-'+name,output=str(tree/'out'))
             primary,critic = worker('primary'),worker('critic')
+            from agent_runtime.research_workers import git,inspect_workers
+            critic['expected_head'] = git(Path(critic['worktree']),'rev-parse','HEAD')
+            with self.assertRaisesRegex(ValueError,'expected revision'):
+                inspect_workers([dict(critic,expected_head='0'*40)])
             admission.reserve(primary,parent=None,project=scope[0],mission=scope[1],cycle='training',
                               budget=None,tokens=10,final_reserve=0)
             comparison = root/'comparison.json'
