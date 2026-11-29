@@ -9,3 +9,11 @@ A 投入固定源记录全集，B 先用同模型产生通用文字摘要再回�
 D/E 检索试跑共享同一套主模型、证据目录、选择 schema、最终问题与判据。第一回合给 L1 合同、问题和索引，要求模型选择所需证据 ID；宿主从冻结输入中按准确 ID 解析内容。D 在该只读原生线程中回答。E 在另一个只读原生线程中用相同稳定规则前缀、L1 合同及选中内容回答。每种条件分别计入选择器和最终回答。D 按同线程的逐次使用量计，E 按两线程合计；实际线程 ID 必须核对。E 的 reset 与前缀是一个组合条件。本任务未预热缓存，命中量由服务端记录。初次五组仍为单任务、固定顺序开发试跑。
 
 首轮执行完后追加两个固定版本重复试次，保留首轮结果。轮次 2 顺序 E、D、C、B、A，轮次 3 顺序 C、A、E、B、D。新线程独立创建；问题、输入和判据相同。重复轮衡量该开发场景的运行波动，任务层面样本量仍为一。C 复用已存在的交接，成本窗口从恢复开始；原始交接内容的历史生产成本没有归因到 C。
+
+### Observed task navigation in the development trace
+
+The primary and independent review rollout files indexed in development-session-usage.json were inspected through 2026-11-29 09:35 UTC. The unit here is a recorded Codex exec tool call whose input contains the literal filename. Compound shell commands count once. Child fork history was matched to the original by call ID and input.
+
+The primary trace contained 14 calls naming TASK.md. Nine explicitly requested bounded display or a text search of the task index (02:07:26, 02:07:34, 02:15:02, 03:10:06, 03:46:15, 05:08:20, 05:43:08, 07:55:21 and 07:56:29 UTC). The other five included filename discovery, two appends, one read-modify-write and one Git staging operation. The reviewer rollout contained three matching calls, all inherited verbatim from the primary. Counting those again would overstate cross-agent reads.
+
+All five primary calls naming project_docs.py inspected its source with sed. None invoked its nav subcommand. The review trace contained no call naming the script. This establishes direct access in these two development traces. Indirect navigation inside subprocesses, exact file bytes delivered to the model, per-file billed usage, and behavior of other production roles are outside this measurement.
