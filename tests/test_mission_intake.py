@@ -69,3 +69,5 @@ class Intake(unittest.TestCase):
                     return 'a'*40+'\t'+ref+'\n'
                 remote.side_effect=amend
                 self.assertFalse(release_readiness(path,'p','one',tmp,'origin',ref,enqueue=True)['release_ready'])
+                summary=status(path,'p','one')
+                self.assertEqual((summary['state'],summary['recorded_state']),('WAITING_DEPENDENCY','READY'))

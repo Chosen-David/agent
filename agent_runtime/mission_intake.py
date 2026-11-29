@@ -68,13 +68,24 @@ def defer_after(store, project, request_id, digest, mission, predecessor, milest
                 all_of=json.loads(conditions),state='WAITING_DEPENDENCY')
 
 
+def current_acceptance(db, scope):
+    from .mission_outcomes import current, decision_history
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='mission_contract_versions'").fetchone():
+        return None
+    revision = db.execute('SELECT max(revision) FROM mission_contract_versions WHERE project=? AND mission=?',
+                          scope).fetchone()[0]
+    if revision is None or current(db,scope,revision)['status'] != 'ACHIEVED':
+        return None
+    return decision_history(db,scope)[-1]
+
+
 def status(ledger, project, request_id):
     """Read one receipt without opening the prompt or creating any ledger objects."""
     uri=Path(ledger).resolve(strict=True).as_uri()+'?mode=ro'
     with closing(sqlite3.connect(uri,uri=True)) as db:
         db.execute('BEGIN')
         tables={r[0] for r in db.execute("""SELECT name FROM sqlite_master WHERE name IN
-            ('mission_intake_requests','mission_intake_after')""")}
+            ('mission_intake_requests','mission_intake_after','mission_release_dispatch')""")}
         row=None
         if 'mission_intake_requests' in tables:
             row=db.execute("""SELECT state,sha256,submitted_at FROM mission_intake_requests
@@ -89,31 +100,33 @@ def status(ledger, project, request_id):
                 if binding[3]!=row[1]:
                     raise ValueError('dependency binding has a different request digest')
                 result.update(mode='AFTER',mission=binding[0],predecessor=binding[1],all_of=json.loads(binding[2]))
+        if result['state'] == 'READY':
+            dispatch = None
+            if 'mission_release_dispatch' in tables:
+                dispatch = db.execute("""SELECT request_sha256,acceptance_digest,commit_sha
+                    FROM mission_release_dispatch WHERE project=? AND request_id=?""",
+                    (project,request_id)).fetchone()
+            accepted = current_acceptance(db,(project,result['predecessor'])) if result.get('predecessor') else None
+            if not (dispatch and accepted and dispatch[0]==result['sha256'] and
+                    dispatch[1]==accepted['verified_digest'] and
+                    dispatch[2]==accepted['report'].get('release',{}).get('commit')):
+                result.update(recorded_state='READY',state='WAITING_DEPENDENCY',
+                              waiting_for='current_acceptance')
         return result
 
 
 def release_readiness(ledger, project, request_id, checkout, remote, ref, *, enqueue=False):
     """Check the accepted project's exact release ref without starting its successor."""
-    from .mission_outcomes import current, decision_history
     request = status(ledger,project,request_id)
     required = {'acceptance_passed','accepted_revision_remote_push_verified'}
     if request.get('mode') != 'AFTER' or set(request['all_of']) != required:
         raise ValueError('request does not specify the accepted release milestones')
     result = dict(request,release_ready=False)
     scope = project,request['predecessor']
-    def current_acceptance(db):
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='mission_contract_versions'").fetchone():
-            return None
-        revision = db.execute('SELECT max(revision) FROM mission_contract_versions WHERE project=? AND mission=?',
-                              scope).fetchone()[0]
-        if revision is None or current(db,scope,revision)['status'] != 'ACHIEVED':
-            return None
-        return decision_history(db,scope)[-1]
-
     def acceptance():
         with closing(sqlite3.connect(Path(ledger).resolve(strict=True).as_uri()+'?mode=ro',uri=True)) as db:
             db.execute('BEGIN')
-            return current_acceptance(db)
+            return current_acceptance(db,scope)
     accepted = acceptance()
     if not accepted or not accepted['verified_digest']:
         return dict(result,waiting_for='acceptance_passed')
@@ -128,7 +141,7 @@ def release_readiness(ledger, project, request_id, checkout, remote, ref, *, enq
         return dict(result,waiting_for='accepted_revision_remote_push_verified')
     if enqueue:
         with Store(ledger).transaction() as db:
-            if current_acceptance(db) != accepted:
+            if current_acceptance(db,scope) != accepted:
                 return dict(result,waiting_for='current_acceptance')
             db.execute("""CREATE TABLE IF NOT EXISTS mission_release_dispatch(
                 project TEXT,request_id TEXT,request_sha256 TEXT NOT NULL,
