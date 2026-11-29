@@ -20,6 +20,11 @@ class LivenessTests(unittest.TestCase):
                         evidence_sha256='1'*64,owned_gpu_idle=True)
             self.assertEqual(observe(),'observing')
             now[0]=1801
+            self.assertEqual(observe(),'observing')
+            for _ in range(29):
+                now[0]+=60
+                self.assertEqual(observe(),'observing')
+            now[0]+=60
             self.assertEqual(observe(),'dispatched')
             self.assertEqual(observe(),'dispatched')
             sample['evidence_sha256']='2'*64

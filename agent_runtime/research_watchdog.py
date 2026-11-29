@@ -11,13 +11,16 @@ CRITIC = {'candidate_exhaustion', 'repeated_failure', 'completion_claim', 'agent
 
 
 class ResearchWatchdog:
-    def __init__(self, store, *, clock=time.time, idle_seconds=1800, cooldown=3600, daily_limit=3):
-        if min(idle_seconds, cooldown, daily_limit) < 1:
+    def __init__(self, store, *, clock=time.time, idle_seconds=1800, cooldown=3600, daily_limit=3, max_observation_gap=150):
+        if min(idle_seconds, cooldown, daily_limit, max_observation_gap) < 1:
             raise ValueError('watchdog bounds must be positive')
         self.store, self.clock = store, clock
+        self.max_gap = max_observation_gap
         self.idle_seconds, self.cooldown, self.daily_limit = idle_seconds, cooldown, daily_limit
         with store.transaction() as db:
             db.execute('CREATE TABLE IF NOT EXISTS research_idle(project TEXT PRIMARY KEY, since REAL)')
+            if 'last_seen' not in {r[1] for r in db.execute('PRAGMA table_info(research_idle)')}:
+                db.execute('ALTER TABLE research_idle ADD COLUMN last_seen REAL')
             db.execute('''CREATE TABLE IF NOT EXISTS research_dispatch(
                 project TEXT, incident TEXT, category TEXT, role TEXT, at REAL, receipt TEXT,
                 PRIMARY KEY(project,incident))''')
@@ -32,7 +35,10 @@ class ResearchWatchdog:
                 db.execute('DELETE FROM research_idle WHERE project=?', (project,))
                 return 'quiescent'
             if category == 'idle' and sample['owned_gpu_idle'] is True:
-                db.execute('INSERT OR IGNORE INTO research_idle VALUES(?,?)', (project,now))
+                db.execute('''INSERT INTO research_idle(project,since,last_seen) VALUES(?,?,?)
+                    ON CONFLICT(project) DO UPDATE SET
+                    since=CASE WHEN last_seen IS NULL OR last_seen>? OR last_seen<? THEN excluded.since ELSE since END,
+                    last_seen=excluded.last_seen''', (project,now,now,now,now-self.max_gap))
                 since, = db.execute('SELECT since FROM research_idle WHERE project=?',(project,)).fetchone()
                 if now-since < self.idle_seconds:
                     return 'observing'
