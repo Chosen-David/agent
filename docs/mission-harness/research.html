@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mission Harness 2.0 · 架构依据</title>
+<style>
+:root{color-scheme:light;color:#1e302e;background:#f6f5ee;font-family:"Source Sans 3",system-ui,sans-serif}
+main{max-width:57rem;margin:5vh auto;padding:1.5rem}h1,h2{font-family:"Source Serif 4",Georgia,serif;line-height:1.16}h1{font-size:clamp(2.25rem,6vw,4.5rem);margin:.3em 0}h2{margin:1.6em 0 .5em}
+p,li{line-height:1.75}details{border-top:1px solid #9eaea5;padding:1em 0}summary{font-weight:650;cursor:pointer}a{color:#155e4a;text-underline-offset:.2em}code{overflow-wrap:anywhere}footer{margin-top:2.5rem;color:#465b53}
+</style>
+<main>
+<header><p>2026 年 11 月 29 日 · 架构调研</p><h1>科研接力应该保存什么？</h1>
+<p>一次训练可以延续数小时，模型的一次调用可能只持续几秒。下一位执行者需要知道正在检验的假设、已经失败的对照，以及谁负责下一次唤醒。以下逐项核对上游如何解决这些问题，以及哪些保证还需要本地证据。</p></header>
+<h2>接力与上下文</h2>
+<details open><summary>进度文件、仓库与可恢复状态</summary>
+<p>Anthropic 的长任务案例让初始化步骤建立功能清单，之后每次会话读进度和 Git 历史，选取一个功能并验证。这样能从磁盘恢复工作范围。公开示例的停止钩子只提交已跟踪文件，提交失败也以成功状态退出。它适合保存开发痕迹；本项目的退出许可还需要记录接力责任、外部作业和确认回执。</p>
+<p><a href="https://www.anthropic.com/research/effective-harnesses-for-long-running-agents">长任务案例</a> · <a href="https://github.com/anthropics/cwc-long-running-agents/blob/ad107a974bced5244f74dd283dbf2bfd3baee3a1/claude-code-config/.claude/hooks/commit-on-stop.sh">固定版本的停止钩子</a></p></details>
+<details><summary>独立评价的成本依赖模型与任务难度</summary>
+<p>长应用开发实验把规划、生成和评价分开。作者在更新模型后移除 sprint，并把评价移到任务末尾。我们保留已有主 AI、执行者和 Critic，把触发点放在关键结果或停滞事件。公开示例的验证钩子只检查是否读过某份证据，未绑定具体结果行。我们的意见消费因此还要核对原始输入、精确证据 ID 与回执中的身份。</p>
+<p><a href="https://www.anthropic.com/research/harness-design-long-running-apps">应用开发实验</a> · <a href="https://github.com/anthropics/cwc-long-running-agents/blob/ad107a974bced5244f74dd283dbf2bfd3baee3a1/claude-code-config/.claude/hooks/verify-gate.sh">验证钩子的实际检查范围</a></p></details>
+<details><summary>用精确引用控制上下文增长</summary>
+<p>Anthropic 区分上下文压缩、结构化笔记和按需检索。OpenAI 的工程实践把知识保存在版本化仓库，用精简入口引导深入读取。对科研任务，引用键可以是实验认领、尝试 owner、证据摘要或研究节点。恢复时先解析这些键，并为当前假设补入反证。开发工作流的迭代案例可借鉴来比较改变前后的完整任务轨迹；文档长度本身不足以预测服务端计费或结果质量。</p>
+<p><a href="https://www.anthropic.com/research/effective-context-engineering-for-ai-agents">Context engineering</a> · <a href="https://openai.com/index/harness-engineering/">Harness engineering</a> · <a href="https://developers.openai.com/cookbook/examples/codex/iterating-development-workflows-with-codex">Codex 工作流案例</a> · <a href="https://ai.engineer/talks/D7_ipDqhtwk-effective-ai-agents">Barry Zhang 的工程演讲</a></p></details>
+<h2>持久执行与科研决策</h2>
+<details><summary>重试外部副作用需要哪些证据</summary>
+<p>Temporal 把可重放的工作流决定与 Activity 的外部执行分开。执行方可能在完成副作用后丢失确认，因此 Activity 要考虑幂等性。对这里的训练，稳定的认领键解决归属，owner 区分尝试；对接力，持久化意图解决“应该做什么”，宿主回查解决“实际上做了什么”。若宿主无法确定旧执行是否存在，重新启动模型或 GPU 作业仍可能产生重复消耗。</p>
+<p><a href="https://docs.temporal.io/durable-execution">Durable Execution</a> · <a href="https://docs.temporal.io/activity-definition">Activity Definition</a></p></details>
+<details><summary>从 AI Scientist-v2 移植研究图，保留独立的任务终结门禁</summary>
+<p>固定源码中，Experiment Manager 管理初始实现、基线调参、创新研究和消融阶段。它用 pickle 保存 journals、阶段历史、配置和当前阶段。搜索器先按叶子状态筛选可行树，再概率性选择未超出修复深度的错误叶子进行调试。达到阶段最大迭代数也可使阶段结束。对 V5，数学假设失效与实现报错需要分别记录；对 V4，一个实验可以为多个优化方向提供证据。我们的图允许共享实验，并把阶段上限与 Mission 的独立验收分别处理。</p>
+<p>论文报告了获工作坊同行评审接收的个案。这提供了端到端科研产物的实例；本地 V4 的吞吐、V5 的损失和无人值守接力成功率仍需本地测量。</p>
+<p><a href="https://github.com/SakanaAI/AI-Scientist-v2/blob/96bd51617cfdbb494a9fc283af00fe090edfae48/ai_scientist/treesearch/agent_manager.py#L249">阶段状态保存</a> · <a href="https://github.com/SakanaAI/AI-Scientist-v2/blob/96bd51617cfdbb494a9fc283af00fe090edfae48/ai_scientist/treesearch/agent_manager.py#L410">阶段终止逻辑</a> · <a href="https://github.com/SakanaAI/AI-Scientist-v2/blob/96bd51617cfdbb494a9fc283af00fe090edfae48/ai_scientist/treesearch/parallel_agent.py#L1956">节点选择</a> · <a href="https://arxiv.org/abs/2504.08066">原始论文</a></p></details>
+<h2>评价与持续改进</h2>
+<details><summary>历史 Trace 能证实什么</summary>
+<p>Anthropic 将任务、试次、轨迹和结果评分分开。OpenAI 的 HALO 案例把反馈汇入优化候选，再通过 Promptfoo 检查样例。该案例中的 trace-output provider 重放已有输出；要验证新 Harness 的能力，必须将 provider 换成运行候选实现的入口。本地把真实 Session 回执与确定性控制面回归分别归档。对于冻结版本，应报告多次独立试验的分布，同时保留失败的回复和实际成本。</p>
+<p><a href="https://www.anthropic.com/research/demystifying-evals-for-ai-agents">Agent evals</a> · <a href="https://developers.openai.com/cookbook/examples/agents_sdk/agent_improvement_loop">HALO、Promptfoo 与 Codex 案例</a></p></details>
+<details><summary>生成修复建议后，如何防止对单一故障过拟合</summary>
+<p>AutoSaddler 的作者在 GAIA2、SWE-Bench Pro 和 Terminal-Bench 2.0 报告了相对于各自基础 Harness 的提升，并研究了定位根因、限制修改范围和泛化筛选。Anthropic 的自动研究员实验让研究者读共享简报，提交方法与实现，在固定训练预算下运行，并由隔离的 evaluator 持有保留数据。两个机制都适合用来设计我们自己的保留测试。一次开发样例从失败变为成功，只能进入回归集合，不能同时充当能力提升的独立样本。</p>
+<p><a href="https://arxiv.org/abs/2608.23041">AutoSaddler</a> · <a href="https://alignment.anthropic.com/2026/automated-alignment-researchers/">Automated researchers</a></p></details>
+<footer>本章记录外部实现和工程取舍。五组同条件上下文消融、固定版本能力评估、完整代码审计与生产验收分别维护证据。</footer></main></html>
