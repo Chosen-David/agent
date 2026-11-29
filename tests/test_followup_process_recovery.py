@@ -49,6 +49,28 @@ def finish_job(path):
 
 
 class ProcessRecovery(unittest.TestCase):
+    def test_competing_retired_observer_exits_before_host_initialization(self):
+        import os
+        import subprocess
+        import sys
+        from agent_runtime.file_lock import try_owner_lock
+        from scripts.supervise_training_continuation import ROOT
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root/'config.json'
+            config.write_text('{}')
+            observer = root/'retired-followup'
+            observer.mkdir()
+            with try_owner_lock(observer/'service-worker.lock') as owner:
+                self.assertTrue(owner)
+                child = subprocess.run([sys.executable, str(ROOT/'scripts/supervise_training_continuation.py'),
+                                        'await_retired_followup', str(config)], capture_output=True,
+                                       env=dict(os.environ, HOME=tmp), timeout=10)
+            self.assertEqual(child.returncode, os.EX_TEMPFAIL, child.stderr)
+            self.assertFalse((root/'.local/share/chosen-agent-experiments').exists())
+            self.assertFalse((root/'await_retired_followup-error.json').exists())
+
     def test_replacement_supervisor_recovers_original_pending_job(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

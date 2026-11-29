@@ -4,7 +4,7 @@ Configuration is installed by the operator. The existing experiment owner and
 critic keep their claims. No new training or critic invocation is issued here.
 """
 import argparse
-from contextlib import closing
+from contextlib import closing, nullcontext
 import hashlib
 import json
 import os
@@ -690,16 +690,15 @@ if __name__=='__main__':
         identity=sha([config['project'],config['mission'],config['supervisor'],config['attempt'],command])
         code=guard_service(state_dir,identity,command,config['deadline_epoch'])
         sys.exit(code if code>=0 else 128-code)
-    host=TrainingHost(config,folder)
-    if args.followup_adapter:
-        host.followup_adapter = load_followup_adapter(args.followup_adapter,args.followup_adapter_sha256)
+    lock = (try_owner_lock(state_dir/'service-worker.lock')
+            if args.mode in ('serve','await_retired_followup') else nullcontext(True))
     try:
-        if args.mode in ('serve','await_retired_followup'):
-            with try_owner_lock(state_dir/'service-worker.lock') as owner:
-                if not owner:
-                    sys.exit(os.EX_TEMPFAIL)
-                result = getattr(host,args.mode)()
-        else:
+        with lock as owner:
+            if not owner:
+                sys.exit(os.EX_TEMPFAIL)
+            host=TrainingHost(config,folder)
+            if args.followup_adapter:
+                host.followup_adapter = load_followup_adapter(args.followup_adapter,args.followup_adapter_sha256)
             result = getattr(host,args.mode)()
         if result is not None:
             print(result)
