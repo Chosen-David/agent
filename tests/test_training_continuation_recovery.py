@@ -371,6 +371,12 @@ class SourceRecovery(unittest.TestCase):
             path.write_text('{}')
             host.dispatch_endpoint.return_value = 'rate-limited'
             self.assertFalse(host.wake_ready(contract))
+            host.review_retry_at = 100
+            with patch('scripts.supervise_training_continuation.time.time',return_value=99):
+                self.assertFalse(host.wake_ready(contract))
+                host.reviewer.return_value = {'critic_review':{}}
+                self.assertTrue(host.wake_ready(contract))
+            host.dispatch_endpoint.assert_called_once()
             host.dispatch_endpoint.return_value = 'dispatched'
             host.reviewer.side_effect = [None,{'critic_review':{}},{'critic_review':{}}]
             self.assertTrue(host.wake_ready(contract))

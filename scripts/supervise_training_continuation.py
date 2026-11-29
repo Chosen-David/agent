@@ -71,6 +71,7 @@ def load_followup_adapter(path):
 
 class TrainingHost:
     followup_adapter = None
+    review_retry_at = 0
 
     def __init__(self, config, folder):
         self.c=config
@@ -245,6 +246,8 @@ class TrainingHost:
         if isinstance(observation,dict):
             atomic_json(self.folder/'review-wait.json',dict(observation,attempt=self.attempt_ref,
                         contract_revision=revision,project=self.scope[0],mission=self.scope[1]))
+            if observation['state'] == 'rate-limited':
+                self.review_retry_at = observation['retry_at']
             return observation['state']
         return observation
 
@@ -422,6 +425,10 @@ class TrainingHost:
             return False
         if contract['basis'][0] != self.c.get('existing_contract_revision',1):
             raise SuccessorReconciliationError('endpoint producer revision differs from the waiting intent')
+        # Each host is bound to one attempt. Keep checking sealed deliveries
+        # above, but let the watchdog's own quota window expire before re-entry.
+        if time.time() < self.review_retry_at:
+            return False
         delivery = self.dispatch_endpoint()
         return delivery == 'dispatched' and self.reviewer() is not None
 
