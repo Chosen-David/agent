@@ -7,6 +7,10 @@ from tempfile import TemporaryDirectory
 
 
 CASES = [
+    ('mission_views','test_mission_graph',
+     'MissionGraphTests.test_late_exit_preserves_latest_focused_scientific_summary',
+     'if experiment not in focused_experiments or _is_attempt_exit(focused_experiments[experiment], node):',
+     'if experiment not in focused_experiments:', "None != 'Length 12 reverses at the endpoint.'"),
     ('scripts/supervise_training_continuation','test_training_continuation_recovery',
      'SourceRecovery.test_terminal_wakeup_dispatches_configured_review_only_when_evidence_exists',
      "if contract['basis'][0] != self.c.get('existing_contract_revision',1):",

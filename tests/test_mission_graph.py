@@ -237,6 +237,24 @@ class MissionGraphTests(unittest.TestCase):
             server.call('turn/start',{},start_fence=start_fence(g.store,'p','m'))
         self.assertEqual(len(sent),1)
 
+    def test_late_exit_preserves_latest_focused_scientific_summary(self):
+        from agent_runtime.mission_experiments import exit_observation_id
+        from agent_runtime.mission_views import compile_packet, evidence_index
+        ref = dict(type='training-attempt/v1', claim='claim', owner='owner',
+                   run_id='stage-transfer', request_sha256='a'*64)
+        graph = self.graph
+        graph.append('q','question','Does the direction transfer?',links={},basis=(1,0))
+        graph.append('stage','experiment','stage scan',links={'tests':['q']},source=ref,basis=(1,1))
+        graph.append('reversal','evidence','Length 12 reverses at the endpoint.',
+                     links={'observed_in':['stage']},source='verified-result',basis=(1,2))
+        exit_id = exit_observation_id(ref)
+        graph.append(exit_id,'evidence','Producer exited successfully.',
+                     links={'observed_in':['stage']},source='registered-exit',basis=(1,3))
+        index = evidence_index(compile_packet(graph.snapshot(),focus=['stage'],role='primary'))
+        entries = {item['id']:item for item in index['catalog']}
+        self.assertIn(exit_id,entries)
+        self.assertEqual(entries['reversal'].get('summary'),'Length 12 reverses at the endpoint.')
+
     def test_scoped_evidence_retrieval_pins_snapshot_and_shows_counterevidence(self):
         from agent_runtime.mission_views import compile_packet,evidence_index,retrieve_nodes
         g=self.graph
