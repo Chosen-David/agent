@@ -513,12 +513,18 @@ class TrainingHost:
             db.execute("""CREATE TABLE IF NOT EXISTS successor_graph_bounds (
                 project TEXT, mission TEXT, intent TEXT, graph_revision INTEGER NOT NULL,
                 PRIMARY KEY(project,mission,intent))""")
-            if 'events_sha256' not in {row[1] for row in db.execute('PRAGMA table_info(successor_graph_bounds)')}:
-                db.execute('ALTER TABLE successor_graph_bounds ADD COLUMN events_sha256 TEXT')
+            db.execute("""CREATE TABLE IF NOT EXISTS successor_graph_seals (
+                project TEXT, mission TEXT, intent TEXT, events_sha256 TEXT NOT NULL,
+                PRIMARY KEY(project,mission,intent))""")
+            if 'events_sha256' in {row[1] for row in db.execute('PRAGMA table_info(successor_graph_bounds)')}:
+                db.execute("""INSERT INTO successor_graph_seals SELECT project,mission,intent,events_sha256
+                    FROM successor_graph_bounds WHERE events_sha256 IS NOT NULL""")
+                db.execute('ALTER TABLE successor_graph_bounds DROP COLUMN events_sha256')
             db.execute("""INSERT OR IGNORE INTO successor_graph_bounds(project,mission,intent,graph_revision)
                 SELECT ?,?,?,coalesce(max(revision),0) FROM mission_graph_events
                 WHERE project=? AND mission=?""", (*self.scope,intent,*self.scope))
             head, sealed_digest = db.execute("""SELECT graph_revision,events_sha256 FROM successor_graph_bounds
+                LEFT JOIN successor_graph_seals USING(project,mission,intent)
                 WHERE project=? AND mission=? AND intent=?""", (*self.scope,intent)).fetchone()
             if head < basis[1]:
                 raise SuccessorReconciliationError('graph history precedes the retirement revision')
@@ -542,8 +548,8 @@ class TrainingHost:
                 raise SuccessorReconciliationError('incomplete successor graph history')
             checksum = events_hash.hexdigest()
             if sealed_digest is None:
-                db.execute("""UPDATE successor_graph_bounds SET events_sha256=?
-                    WHERE project=? AND mission=? AND intent=?""", (checksum,*self.scope,intent))
+                db.execute("""INSERT INTO successor_graph_seals(project,mission,intent,events_sha256)
+                    VALUES(?,?,?,?)""", (*self.scope,intent,checksum))
             elif sealed_digest != checksum:
                 raise SuccessorReconciliationError('sealed successor graph history changed')
         return dict(since=basis[1],through=head,nodes=changes)
