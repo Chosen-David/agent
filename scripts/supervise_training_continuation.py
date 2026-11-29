@@ -517,7 +517,11 @@ class TrainingHost:
                 project TEXT, mission TEXT, intent TEXT, events_sha256 TEXT NOT NULL,
                 PRIMARY KEY(project,mission,intent))""")
             if 'events_sha256' in {row[1] for row in db.execute('PRAGMA table_info(successor_graph_bounds)')}:
-                db.execute("""INSERT INTO successor_graph_seals SELECT project,mission,intent,events_sha256
+                conflict = db.execute("""SELECT 1 FROM successor_graph_bounds b JOIN successor_graph_seals s
+                    USING(project,mission,intent) WHERE b.events_sha256 != s.events_sha256 LIMIT 1""").fetchone()
+                if conflict:
+                    raise SuccessorReconciliationError('conflicting successor graph seals during migration')
+                db.execute("""INSERT OR IGNORE INTO successor_graph_seals SELECT project,mission,intent,events_sha256
                     FROM successor_graph_bounds WHERE events_sha256 IS NOT NULL""")
                 db.execute('ALTER TABLE successor_graph_bounds DROP COLUMN events_sha256')
             db.execute("""INSERT OR IGNORE INTO successor_graph_bounds(project,mission,intent,graph_revision)
