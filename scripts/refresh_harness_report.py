@@ -27,13 +27,26 @@ def render(ledger, catalog, scopes, trials):
             snap.update(registry_view(snap,catalog))
             packet = compile_packet(snap,role='primary',focus=[])
             evidence = [n for n in snap['nodes'] if n['kind']=='evidence']
+            figures = []
+            comparisons = {
+                ('forge-universal','V4-Muon-performance'):('formal-paired-200','八卡同布局对照，每组一次运行。预热 20 步，计时 180 步。'),
+                ('chosen-agent','V5-loss-and-research-continuation-20261129'):('full-sea-endpoint-three-arm','第 1000 步的独立 holdout。总损失含 router 项。每种配方一条轨迹。')}
+            if (project,mission) in comparisons:
+                from scripts.plot_mission_comparisons import comparison_figure
+                key,caption = comparisons[project,mission]
+                node, = [item for item in evidence if item['id']==key]
+                filename = key+'.svg'
+                digest = comparison_figure(node,ROOT/'docs/mission-harness'/filename)
+                figures.append(f'<figure><a href="{filename}"><img style="width:100%" src="{filename}" '
+                               f'alt="{caption}"></a><figcaption>{caption} 证据 <code>{key}</code> · '
+                               f'<code>{digest[:12]}</code></figcaption></figure>')
             latest = ''.join(f"<li><code>{escape(n['id'])}</code> · {escape(n['summary'])}</li>"
                              for n in evidence[-3:])
             waits = ''.join(f"<li>{escape(h['state'])} · <code>{escape(h['intent'])}</code></li>"
                            for h in snap.get('continuations',[]))
             cards.append(f"<article><h3>{escape(mission)}</h3><p>{escape(snap['outcome']['status'])}"
                          f" · 合同 {snap['basis'][0]} · 研究图 {snap['basis'][1]}</p>"
-                         f"<details><summary>最近证据与接力记录</summary><ul>{latest}{waits}</ul>"
+                         f"{''.join(figures)}<details><summary>最近证据与接力记录</summary><ul>{latest}{waits}</ul>"
                          f"<p>状态摘要 <code>{packet['state_sha256']}</code></p></details></article>")
     rows = []
     conditions = set()
