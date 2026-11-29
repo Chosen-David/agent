@@ -18,6 +18,7 @@ from types import SimpleNamespace
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from agent_runtime.codex_host import AppServer,load_profile
+from agent_runtime.cpu_followup import FollowupReconciliationRequired
 from agent_runtime.documents import atomic_json
 from agent_runtime.crash_restart import read_crash_state,record_crash
 from agent_runtime.file_lock import try_owner_lock
@@ -319,7 +320,14 @@ class TrainingHost:
             return
         while True:
             self.check_followup_deadline(key,revision)
-            state = self._advance_followup_once(key,revision)
+            try:
+                state = self._advance_followup_once(key,revision)
+            except FollowupReconciliationRequired as error:
+                state = 'execution-reconciliation-required'
+                atomic_json(self.folder/'followup-status.json',dict(
+                    task=key,contract_revision=revision,state=state,reason=str(error),
+                    recovery='Inspect the original bound output and recover the execution receipt.'))
+                return state
             status = dict(task=key,contract_revision=revision,state=state)
             retryable = state in ('pending','busy','retry-admission')
             if retryable:

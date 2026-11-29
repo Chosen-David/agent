@@ -20,6 +20,7 @@ gcc -static "$here/init-control.c" -o root/init
 mode=${2:-clean}
 case "$mode" in
     panic) touch root/work/inject-panic; ulimit -c 0 ;;
+    pending) touch root/work/inject-pending; ulimit -c 0 ;;
     clean) ;;
     *) exit 2 ;;
 esac
@@ -28,7 +29,7 @@ mkfs.ext4 -q -F -d root guest.ext4
 for stage in 1 2; do
     code=0
     TMPDIR="$scratch" timeout 50 "$kernel" mem=192M ubd0="$scratch/guest.ext4" root=/dev/ubda rw init=/init con0=fd:0,fd:1 con=null ssl=null >"boot-$stage.log" 2>&1 || code=$?
-    if [[ "$mode" == panic && "$stage" == 1 ]]; then
+    if [[ "$mode" != clean && "$stage" == 1 ]]; then
         [[ "$code" == 134 ]]
         grep -F "Kernel panic - not syncing: Attempted to kill init!" "boot-$stage.log"
         continue
@@ -36,5 +37,5 @@ for stage in 1 2; do
     [[ "$code" == 0 ]]
     grep -Eq '^GUEST_STATUS 0[[:space:]]*$' "boot-$stage.log"
 done
-grep -E '^(EXTERNAL_COMMITTED|COMMIT_BEFORE_CRASH) ' boot-1.log
-grep '^RECOVERED ' boot-2.log
+grep -E '^(EXTERNAL_COMMITTED|COMMIT_BEFORE_CRASH|PRODUCER_RUNNING) ' boot-1.log
+grep -E '^(RECOVERED|RECONCILIATION_REQUIRED) ' boot-2.log

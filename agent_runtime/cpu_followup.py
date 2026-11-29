@@ -31,6 +31,10 @@ def sync_directory(path):
         os.close(fd)
 
 
+class FollowupReconciliationRequired(RuntimeError):
+    """An existing execution has evidence but no authenticated outcome."""
+
+
 class CPUReproduction:
     def __init__(self, directory, proposal, script, script_sha256, result_sha256, timeout, input_sha256=None):
         self.directory = Path(directory).resolve(strict=True)
@@ -75,7 +79,7 @@ class CPUReproduction:
             target.mkdir(mode=0o700,exist_ok=True)
             sync_directory(self.directory)
             if any(target.iterdir()):
-                raise RuntimeError('CPU producer left artifacts without a receipt; reconcile original output')
+                raise FollowupReconciliationRequired('CPU producer left artifacts without a receipt; reconcile original output')
             # The helper inherits the same locked file description before the
             # submitter can exit. Closing the parent descriptor transfers ownership.
             process = subprocess.Popen([sys.executable,'-I',__file__,str(target),canonical(binding).decode()],
