@@ -50,3 +50,5 @@ V4 正式 Mission 为 `forge-universal/V4-Muon-performance`。200 步配对只�
 两个 Mission 的权威图均在宿主 `~/.local/share/chosen-agent-experiments/research.sqlite`，作业与消费后的提案在同目录 `catalog.sqlite`。V4/V5 人类投影和独立科研证据归 Forge 项目所有，分别由项目结果索引的 V4 性能 Mission 与 V5 自动接力条目导航。Harness 2.1 继续等待本阶段验收及验收版本的远端核验。
 
 开发版本 `8022aa57` 的 Python 3.12 全套测试运行 2441 项，跳过 34 项，其余通过，耗时 329.879 秒。原日志 SHA-256 为 `bc31e237d1c3408a5365f321e63d4ac14220af7e772ffd69eac862f98349801c`。独立审查确认 CPU 后续执行器的提交门禁覆盖授权中途发生的合同修订。有界监督期间可复查 pending 任务，监督进程死亡后仍需宿主恢复责任。生产自动执行尚待验证。
+
+固定提交 `60a4246a5299d0934a0c2b8fe8a6ae9e6eb12846` 全量 CPU 回归执行 2448 项，跳过 34 项，耗时 325.957 秒，运行前后工作树干净。8 个预设变体全部检出。全量日志 SHA-256 为 `d0afccf60be7356e0247ee65b94295a99d03380ada01fcf0d25ee71d04f7947d`，变体日志 SHA-256 为 `3294d55ce95ab4a84cf468901ed3d49f0fb4a2c39fdb417846c7b4c8a0ab134b`。此结果用于控制面回归；真实无人值守的审查消费与下一项科研任务执行仍待验收。
