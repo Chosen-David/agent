@@ -309,6 +309,17 @@ class SourceRecovery(unittest.TestCase):
                     with self.assertRaisesRegex(ReviewSealError, 'contract revision'):
                         host.reviewer()
 
+            host.c['endpoint_review'] = dict(worker=dict(expected_head='a'*40))
+            for head in (None, 'b'*40, 'a'*40):
+                with host.admission.store.transaction() as db:
+                    db.execute("UPDATE agent_claims SET binding=? WHERE identity='critic'",
+                               (json.dumps(dict(output=tmp, head=head)),))
+                if head == 'a'*40:
+                    self.assertIsNotNone(host.reviewer())
+                else:
+                    with self.assertRaisesRegex(ReviewSealError, 'specified commit'):
+                        host.reviewer()
+
     def test_new_successor_packet_preserves_unresolved_work_and_legacy_digest(self):
         from unittest.mock import Mock
         host = TrainingHost.__new__(TrainingHost)

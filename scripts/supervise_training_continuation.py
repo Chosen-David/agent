@@ -436,7 +436,11 @@ class TrainingHost:
                 return None
             if (row['project'],row['mission'],row['cycle'],row['outcome'])!=(*self.scope,self.attempt_ref['run_id'],'accepted'):
                 raise ValueError('independent critic binding or terminal outcome changed')
-            target=Path(json.loads(row['binding'])['output'])/'review.json'
+            binding = json.loads(row['binding'])
+            worker = self.c.get('endpoint_review', {}).get('worker', {})
+            if 'expected_head' in worker and (not binding.get('head') or binding['head'] != worker['expected_head']):
+                raise ReviewSealError('independent critic checkout differs from the specified commit')
+            target=Path(binding['output'])/'review.json'
             review_bytes = target.read_bytes()
             process = json.loads(row['process_record'] or '{}')
             seal = process.get('accepted_artifact')
