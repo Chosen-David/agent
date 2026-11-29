@@ -12,8 +12,65 @@ def migrate(db):
     db.execute("""CREATE TABLE IF NOT EXISTS research_missions (
         project TEXT NOT NULL, mission TEXT NOT NULL, mode TEXT NOT NULL,
         authorization TEXT NOT NULL, ceiling INTEGER, PRIMARY KEY(project,mission))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS mission_contract_versions (
+        project TEXT NOT NULL, mission TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
+        approval TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project,mission,revision),
+        UNIQUE(project,mission,approval))""")
     if 'mission' not in {r[1] for r in db.execute('PRAGMA table_info(agent_claims)')}:
         db.execute('ALTER TABLE agent_claims ADD COLUMN mission TEXT')
+
+
+CONTRACT_FIELDS = frozenset({
+    'original_goal', 'scope', 'task_type', 'required_research', 'constraints',
+    'experiment_protocol', 'baselines', 'targets', 'allowed_negative_results',
+    'acceptance', 'resource_authorization', 'deliverables', 'stop_conditions',
+    'human_decisions',
+})
+
+
+def record_contract(store, project, mission, contract, *, expected_revision, approval):
+    """Trusted host entry point. Approval identifies the human-authorized change.
+
+    Worker proposals must be reviewed by the host before invoking this operation.
+    The same approval can be retried across a lost response or a later amendment.
+    """
+    if type(expected_revision) is not int or expected_revision < 0:
+        raise ValueError('invalid expected revision')
+    if not isinstance(approval, str) or not approval.strip():
+        raise ValueError('contract requires a host approval reference')
+    if not isinstance(contract, dict) or not CONTRACT_FIELDS <= contract.keys():
+        raise ValueError('incomplete mission contract')
+    for key in CONTRACT_FIELDS:
+        value = contract[key]
+        if not isinstance(value, (str, list, dict)) or isinstance(value, str) and not value.strip():
+            raise ValueError(f'invalid contract field: {key}')
+    for key in ('original_goal', 'scope', 'task_type', 'acceptance', 'deliverables', 'stop_conditions'):
+        if not contract[key]:
+            raise ValueError(f'empty required contract field: {key}')
+    body = json.dumps(contract, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    with store.transaction() as db:
+        binding = db.execute('SELECT authorization FROM research_missions WHERE project=? AND mission=?',
+                             (project, mission)).fetchone()
+        if not binding or binding[0] != contract['resource_authorization']:
+            raise ValueError('contract must reference the existing resource authorization')
+        prior = db.execute("""SELECT revision,body FROM mission_contract_versions
+                              WHERE project=? AND mission=? AND approval=?""",
+                           (project, mission, approval)).fetchone()
+        if prior:
+            if prior[0] == expected_revision + 1 and prior[1] == body:
+                return prior[0]
+            raise ValueError('approval already consumed')
+        latest = db.execute("""SELECT revision,body FROM mission_contract_versions
+                               WHERE project=? AND mission=? ORDER BY revision DESC LIMIT 1""",
+                            (project, mission)).fetchone()
+        if expected_revision != (latest[0] if latest else 0):
+            raise ValueError('stale contract revision')
+        if latest and json.loads(latest[1])['original_goal'] != contract['original_goal']:
+            raise ValueError('retain the original user goal')
+        revision = expected_revision + 1
+        db.execute('INSERT INTO mission_contract_versions VALUES(?,?,?,?,?)',
+                   (project, mission, revision, approval, body))
+        return revision
 
 
 def authorize(store, project, mission, mode, authorization, ceiling=None):
