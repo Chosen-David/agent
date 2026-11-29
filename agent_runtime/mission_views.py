@@ -71,7 +71,16 @@ def compile_packet(snapshot, *, focus, role):
         raise ValueError('focus references an unknown node')
     selected = set(focus)
     if role == 'primary':
-        selected.update(snapshot['frontier'])
+        frontier = set(snapshot['frontier'])
+        selected.update(frontier)
+        # Each open question needs its most recent experimental observation,
+        # including evidence that has no supports/contradicts judgment yet.
+        latest = {}
+        for evidence in nodes.values():
+            for trial in evidence['links'].get('observed_in', ()):
+                for target in frontier.intersection(nodes[trial]['links'].get('tests', ())):
+                    latest[target] = evidence['id']
+        selected.update(latest.values())
         selected.update(k for k,v in snapshot.get('experiment_observations', {}).items()
                         if v['current'] and v['recorded_status'] in ('running','claimed'))
     # A targeted review must see pending or failed experiments even when there is

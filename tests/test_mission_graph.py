@@ -261,3 +261,15 @@ class MissionGraphTests(unittest.TestCase):
             retrieve_nodes(packet,['x'],state_sha256=idx['state_sha256'])
         with self.assertRaisesRegex(ValueError,'digest'):
             retrieve_nodes(packet,['r'],state_sha256='old')
+
+    def test_primary_restores_latest_observation_of_an_open_question_without_focus(self):
+        from agent_runtime.mission_views import compile_packet
+        g=self.graph
+        g.append('q','question','Can the input be reproduced?',links={},basis=(1,0))
+        for i in range(2):
+            trial='trial'+str(i)
+            g.append(trial,'experiment','replay',links={'tests':['q']},basis=(1,1+2*i))
+            g.append('result'+str(i),'evidence','matched',links={'observed_in':[trial]},
+                     basis=(1,2+2*i),source=trial+'.json')
+        ids={n['id'] for n in compile_packet(g.snapshot(),role='primary',focus=[])['nodes']}
+        self.assertEqual(ids,{'q','trial1','result1'})
