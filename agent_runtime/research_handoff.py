@@ -50,6 +50,12 @@ class ResearchHandoff:
           revision INTEGER NOT NULL, approval TEXT NOT NULL, contract_sha256 TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS research_followup_results(
           task TEXT PRIMARY KEY, binding TEXT NOT NULL, receipt TEXT);
+        -- Older dispatchers compare the stored binding bytes before submitting.
+        -- Preserve the exact authorization inside a lookup-only envelope.
+        UPDATE research_followup_results SET binding=json_array('lookup-only/v1',binding)
+          WHERE task IN (SELECT task FROM research_followup_tasks
+                         WHERE state='execution-reconciliation-required')
+            AND json_type(binding)='object';
         CREATE TABLE IF NOT EXISTS research_services(
           pool TEXT PRIMARY KEY, heartbeat REAL, available INTEGER, reason TEXT);
         """)
@@ -213,7 +219,12 @@ class ResearchHandoff:
             packed = json.dumps(binding,sort_keys=True,allow_nan=False)
             with self.db:
                 prior = self.db.execute('SELECT binding FROM research_followup_results WHERE task=?',(task,)).fetchone()
-                if prior and prior['binding']!=packed:
+                stored = prior['binding'] if prior else None
+                if stored and row['state']=='execution-reconciliation-required':
+                    envelope = json.loads(stored)
+                    if isinstance(envelope,list) and len(envelope)==2 and envelope[0]=='lookup-only/v1':
+                        stored = envelope[1]
+                if prior and stored!=packed:
                     raise ValueError('follow-up execution binding changed')
                 if prior is None:
                     self.db.execute('INSERT INTO research_followup_results VALUES(?,?,NULL)',(task,packed))
@@ -229,6 +240,7 @@ class ResearchHandoff:
                     result = host.ensure_followup(task,proposal,binding)
                 except FollowupReconciliationRequired as error:
                     with self.db:
+                        self.db.execute("UPDATE research_followup_results SET binding=json_array('lookup-only/v1',binding) WHERE task=?",(task,))
                         self.db.execute("UPDATE research_followup_tasks SET state=? WHERE task=?",
                                         ('execution-reconciliation-required',task))
                         self._event(proposal['review'],'execution-reconciliation-required',str(error))
