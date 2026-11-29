@@ -227,7 +227,7 @@ def retrieve_nodes(packet, ids, *, state_sha256):
                 experiment_observations={i:observations[i] for i in ids if i in observations})
 
 
-def archived_evidence(path, *, digest, project, mission, role, focus, ids, state_sha256):
+def archived_evidence(path, *, digest, project, mission, role, focus, ids, state_sha256, since=None):
     """Retrieve from the exact role-scoped packet previously delivered by the host."""
     with path.open(encoding='utf-8') as stream:
         packet = json.load(stream)
@@ -235,6 +235,10 @@ def archived_evidence(path, *, digest, project, mission, role, focus, ids, state
         raise ValueError('archived packet digest mismatch')
     if (packet['project'],packet['mission'],packet['role'],packet['focus']) != (project,mission,role,focus):
         raise ValueError('archived packet scope mismatch')
+    if since is not None:
+        if ids:
+            raise ValueError('graph delta does not accept explicit node IDs')
+        return graph_delta(packet, since=since, state_sha256=state_sha256)
     return retrieve_nodes(packet,ids,state_sha256=state_sha256)
 
 
@@ -317,12 +321,15 @@ def main():
     args = parser.parse_args()
     if (args.format == 'graph-delta') != (args.since_graph_revision is not None):
         parser.error('graph-delta requires --since-graph-revision')
+    if args.format == 'graph-delta' and args.id:
+        parser.error('graph delta does not accept explicit node IDs')
     if args.from_packet is not None or args.packet_sha256 is not None:
-        if (args.format != 'evidence' or args.training_registry or not args.from_packet or
+        if (args.format not in ('evidence','graph-delta') or args.training_registry or not args.from_packet or
                 not args.packet_sha256 or not args.state_sha256):
-            parser.error('archived retrieval requires evidence format, packet path, packet and state digests')
+            parser.error('archived retrieval requires evidence or graph-delta format, packet path, packet and state digests')
         print(_encoded(archived_evidence(args.from_packet,digest=args.packet_sha256,project=args.project,
-              mission=args.mission,role=args.role,focus=args.focus,ids=args.id,state_sha256=args.state_sha256)))
+              mission=args.mission,role=args.role,focus=args.focus,ids=args.id,state_sha256=args.state_sha256,
+              since=args.since_graph_revision)))
         return
     uri = args.database.resolve(strict=True).as_uri() + '?mode=ro'
     with closing(sqlite3.connect(uri, uri=True)) as db:
