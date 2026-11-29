@@ -176,7 +176,7 @@ class TrainingHost:
                 if answer['action'].strip().lower()!='retire':
                     atomic_json(self.folder/'source.json', source_record)
                     raise RuntimeError('source declined physical retirement')
-                contract=dict(successor_context_version=2,basis=list(packet['basis']),task='wait for reviewed endpoint',
+                contract=dict(successor_context_version=3,basis=list(packet['basis']),task='wait for reviewed endpoint',
                     worktree=str(ROOT),commit=git(ROOT,'rev-parse','HEAD'),nodes=[node],completed=['adopted live producer identity'],
                     external_jobs=[self.attempt_ref['claim']],evidence=[self.attempt_ref['request_sha256']],
                     unresolved=['formal outcome and independent limitations'],next_task=answer['next_task'],
@@ -506,7 +506,7 @@ class TrainingHost:
             raise ValueError('critic evidence unavailable')
         return dict(reviewed,mission_contract=self.approved_contract(spec['contract_revision']),attempt=self.attempt_ref)
 
-    def successor_graph_changes(self, intent, basis):
+    def successor_graph_changes(self, intent, basis, *, include_provenance=False):
         # Graph events are append-only. Pin just the upper bound so a later
         # receipt check reconstructs the identical input without storing it twice.
         with self.admission.store.transaction() as db:
@@ -526,8 +526,13 @@ class TrainingHost:
                     WHERE project=? AND mission=? AND revision>? AND revision<=? ORDER BY revision""",
                     (*self.scope,basis[1],head)):
                 data = json.loads(payload)
-                changes.append(dict(revision=revision, contract_revision=contract_revision, id=node,
-                                    kind=kind, summary=data['summary'], links=data['links']))
+                entry = dict(revision=revision, contract_revision=contract_revision, id=node,
+                             kind=kind, summary=data['summary'], links=data['links'])
+                if include_provenance:
+                    for field in ('source', 'action'):
+                        if data.get(field) is not None:
+                            entry[field] = data[field]
+                changes.append(entry)
             if len(changes) != head-basis[1]:
                 raise SuccessorReconciliationError('incomplete successor graph history')
         return dict(since=basis[1],through=head,nodes=changes)
@@ -545,12 +550,13 @@ class TrainingHost:
         # Existing intent receipts commit to the original packet digest.
         version = contract.get('successor_context_version')
         if version is not None:
-            if type(version) is not int or version not in (1,2):
+            if type(version) is not int or version not in (1,2,3):
                 raise ValueError('unsupported successor context version')
             spec['handoff'] = {key:contract[key] for key in
                 ('basis','nodes','completed','unresolved','next_task','evidence','worktree','commit','external_jobs')}
-            if version == 2:
-                spec['handoff']['graph_changes'] = self.successor_graph_changes(intent,contract['basis'])
+            if version >= 2:
+                spec['handoff']['graph_changes'] = self.successor_graph_changes(
+                    intent, contract['basis'], include_provenance=version >= 3)
             if 'followup_tasks_at_retirement' in contract:
                 spec['handoff']['followup_tasks_at_retirement'] = contract['followup_tasks_at_retirement']
         return spec
