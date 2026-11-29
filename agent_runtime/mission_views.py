@@ -65,6 +65,12 @@ def read_view_snapshot(db, graph):
     return snapshot
 
 
+def _is_attempt_exit(experiment, evidence):
+    ref = experiment.get('source')
+    return (isinstance(ref, dict) and ref.get('type') == 'training-attempt/v1'
+            and evidence['id'] == exit_observation_id(ref))
+
+
 def compile_packet(snapshot, *, focus, role):
     if role not in {'primary', 'executor', 'critic'}:
         raise ValueError('unknown mission role')
@@ -81,9 +87,7 @@ def compile_packet(snapshot, *, focus, role):
         for evidence in nodes.values():
             for trial in evidence['links'].get('observed_in', ()):
                 experiment = nodes[trial]
-                ref = experiment['source']
-                is_exit = (isinstance(ref, dict) and ref.get('type') == 'training-attempt/v1'
-                           and evidence['id'] == exit_observation_id(ref))
+                is_exit = _is_attempt_exit(experiment, evidence)
                 for target in frontier.intersection(experiment['links'].get('tests', ())):
                     latest[target, is_exit] = evidence['id']
         selected.update(latest.values())
@@ -186,11 +190,14 @@ def evidence_index(packet):
                 latest_basis[target] = node['links'].get('based_on', ())
     focus = set(packet.get('focus', ()))
     visible_evidence = focus.union(*latest_basis.values())
+    focused_experiments = {n['id']: n for n in packet['nodes'] if n['kind'] == 'experiment' and n['id'] in focus}
     latest_observation = {}
     for node in packet['nodes']:
         if node['kind'] == 'evidence':
             for experiment in node['links'].get('observed_in', ()):
-                if experiment in focus and node['revision'] > latest_observation.get(experiment, (-1, None))[0]:
+                if experiment not in focused_experiments or _is_attempt_exit(focused_experiments[experiment], node):
+                    continue
+                if node['revision'] > latest_observation.get(experiment, (-1, None))[0]:
                     latest_observation[experiment] = (node['revision'], node['id'])
         if node['kind'] == 'decision' and node['id'] in focus:
             visible_evidence.update(node['links'].get('based_on', ()))
