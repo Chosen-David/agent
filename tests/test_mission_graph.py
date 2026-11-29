@@ -95,6 +95,9 @@ class MissionGraphTests(unittest.TestCase):
         report['coverage']['targets/0']['finding']='unsupported'
         with self.assertRaisesRegex(ValueError,'unsatisfied'):
             submit(report,'ACHIEVED')
+        with self.assertRaisesRegex(ValueError,'negative finding'):
+            submit(report)
+        report['negative_basis']=g.snapshot()['contract']['allowed_negative_results']
         with self.assertRaises(PermissionError):
             submit(report,verifier=lambda *_:False)
         self.assertEqual(submit(report),1)
@@ -124,3 +127,48 @@ class MissionGraphTests(unittest.TestCase):
         record_contract(g.store,'p','m',revised,expected_revision=1,approval='amend',
                         verify_approval=lambda *_:True)
         self.assertEqual(g.snapshot()['outcome'],dict(status='IN_PROGRESS',revision=3,event=None))
+
+    def test_forked_graph_with_same_numeric_revision_cannot_reuse_approval(self):
+        import sqlite3
+        from agent_runtime.mission_outcomes import obligations,transition
+        copy=self.path.with_name('fork')
+        with sqlite3.connect(self.path) as source, sqlite3.connect(copy) as target:
+            source.backup(target)
+        other=MissionGraph(Store(copy),'p','m')
+        for g,query in ((self.graph,'check scalar CPU result'),(other,'check V5 1000-step result')):
+            g.append('q','question',query,links={},basis=(1,0))
+        approved=[]
+        def sign(binding,digest):
+            approved.append(digest)
+            return True
+        def submit(g,verifier):
+            contract=g.snapshot()['contract']
+            report=dict(reason='verified',review='independent receipt',
+                        coverage={key:dict(finding='satisfied',references=['verified:comparison']) for key in obligations(contract)})
+            self.assertIn('baselines/0',report['coverage'])
+            self.assertIn('experiment_protocol/0',report['coverage'])
+            return transition(g,'ACHIEVED',event='signed',basis=(1,1),expected_revision=0,report=report,verify=verifier)
+        self.assertEqual(submit(self.graph,sign),1)
+        with self.assertRaises(PermissionError):
+            submit(other,lambda _binding,digest:digest==approved[0])
+        self.assertEqual(other.snapshot()['outcome']['status'],'IN_PROGRESS')
+
+    def test_cancelled_mission_cannot_launch_an_armed_successor_or_reserve_tokens(self):
+        from agent_runtime.mission_continuation import Continuations
+        from agent_runtime.mission_outcomes import transition
+        from agent_runtime.resource_governor import check
+        g=self.graph
+        outbox=Continuations(g.store,'p','m')
+        packet=dict(basis=[1,0],task='wait',worktree='/tmp/test',commit='abc',next_task='review',
+                    wake_condition='job done',nodes=[],completed=[],external_jobs=['job'],
+                    evidence=[],unresolved=[],target_role='primary')
+        intent=outbox.prepare('old',packet)
+        outbox.arm(intent,'service')
+        transition(g,'CANCELLED',event='user-stop',basis=(1,0),expected_revision=0,
+                   report={'reason':'verified human cancellation'},verify=lambda *_:True)
+        self.assertEqual(outbox.advance(intent,None),'CANCELLED')
+        with g.store.transaction() as db:
+            with self.assertRaisesRegex(ValueError,'suspended'):
+                check(db,'p','m',1,0)
+            digest=db.execute('SELECT verified_digest FROM mission_outcomes').fetchone()[0]
+            self.assertEqual(len(digest),64)

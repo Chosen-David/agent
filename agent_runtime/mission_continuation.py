@@ -2,6 +2,7 @@
 import hashlib
 import json
 
+from .mission_outcomes import dispatch_gate
 from .mission_state import MissionGraph
 
 
@@ -99,14 +100,26 @@ class Continuations:
             if state in ('prepared', 'claimed', 'consumed'):
                 return state
             contract = json.loads(row['contract'])
+            gate = dispatch_gate(db,self.graph.scope,bound_revision=contract['basis'][0])
+            if gate and state == 'armed':
+                return gate
         if state == 'armed':
             if not host.source_stopped(row['source']) or not host.wake_ready(contract):
                 return 'armed'
             with self.store.transaction() as db:
+                gate = dispatch_gate(db,self.graph.scope,bound_revision=contract['basis'][0])
+                if gate:
+                    return gate
                 db.execute("""UPDATE mission_continuations SET state='dispatching'
                               WHERE intent=? AND state='armed'""", (intent,))
         # An ambiguous host response leaves a durable dispatch intent.
-        session = host.ensure_session(intent, *self.graph.scope, row['source'], contract)
+        if gate:
+            lookup = getattr(host,'lookup_session',None)
+            session = lookup(intent) if callable(lookup) else None
+            if session is None:
+                return gate
+        else:
+            session = host.ensure_session(intent, *self.graph.scope, row['source'], contract)
         if not _text(session) or session == row['source']:
             raise ValueError('successor requires a distinct native session identity')
         with self.store.transaction() as db:

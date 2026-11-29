@@ -6,7 +6,8 @@ from .plan_review import sha
 
 TERMINAL = {'ACHIEVED', 'RESEARCH_EXHAUSTED', 'CANCELLED'}
 BLOCKED = {'BLOCKED_RESOURCE', 'BLOCKED_AUTHORIZATION'}
-REQUIREMENTS = ('original_goal', 'required_research', 'targets', 'deliverables', 'acceptance', 'stop_conditions')
+REQUIREMENTS = ('original_goal','scope','required_research','constraints','experiment_protocol',
+                'baselines','targets','deliverables','acceptance','stop_conditions')
 
 
 def migrate(db):
@@ -15,6 +16,8 @@ def migrate(db):
         contract_revision INTEGER NOT NULL, graph_revision INTEGER NOT NULL,
         status TEXT NOT NULL, event TEXT NOT NULL, body TEXT NOT NULL,
         PRIMARY KEY(project,mission,revision), UNIQUE(project,mission,event))""")
+    if 'verified_digest' not in {r[1] for r in db.execute('PRAGMA table_info(mission_outcomes)')}:
+        db.execute('ALTER TABLE mission_outcomes ADD COLUMN verified_digest TEXT')
 
 
 def obligations(contract):
@@ -38,6 +41,18 @@ def current(db, scope, contract_revision):
                 return dict(revision=revision,status=state,event=event)
             return dict(revision=revision,status='IN_PROGRESS',event=None)
     return dict(revision=0,status='IN_PROGRESS',event=None)
+
+
+def dispatch_gate(db, scope, *, bound_revision=None):
+    version = db.execute("""SELECT max(revision) FROM mission_contract_versions
+                            WHERE project=? AND mission=?""",scope).fetchone()[0]
+    if bound_revision is not None and version != bound_revision:
+        return 'stale-contract'
+    if version is not None:
+        status = current(db,scope,version)['status']
+        if status != 'IN_PROGRESS':
+            return status
+    return None
 
 
 def transition(graph, status, *, event, basis, expected_revision, report, verify):
@@ -87,17 +102,22 @@ def transition(graph, status, *, event, basis, expected_revision, report, verify
                     negative=True
                 elif row.get('finding')!='satisfied':
                     raise ValueError('unsatisfied mandatory obligation')
-            if status=='RESEARCH_EXHAUSTED' and (not negative or not snap['contract']['allowed_negative_results']):
-                raise ValueError('exhaustion needs an authorized negative finding')
+            if status=='RESEARCH_EXHAUSTED':
+                allowed = snap['contract']['allowed_negative_results']
+                options = allowed if isinstance(allowed,list) else [allowed]
+                if not negative or not allowed or report.get('negative_basis') not in options:
+                    raise ValueError('exhaustion needs an authorized negative finding')
             if not isinstance(report.get('review'),str) or not report['review'].strip():
                 raise ValueError('missing independent review')
         if status in BLOCKED and not all(isinstance(report.get(k),str) and report[k].strip()
                                           for k in ('blocker_evidence','wake_condition')):
             raise ValueError('missing blocker evidence or recovery condition')
         binding=dict(project=graph.scope[0],mission=graph.scope[1],event=event,status=status,
-                     basis=list(basis),previous_revision=expected_revision,report=report)
-        if verify(binding,sha(binding)) is not True:
+                     basis=list(basis),previous_revision=expected_revision,report=report,
+                     state_sha256=sha(snap),contract_sha256=sha(snap['contract']),obligations=obligations(snap['contract']))
+        digest = sha(binding)
+        if verify(binding,digest) is not True:
             raise PermissionError('mission outcome verification failed')
-        db.execute('INSERT INTO mission_outcomes VALUES(?,?,?,?,?,?,?,?)',
-                   (*graph.scope,expected_revision+1,*basis,status,event,body))
+        db.execute('INSERT INTO mission_outcomes VALUES(?,?,?,?,?,?,?,?,?)',
+                   (*graph.scope,expected_revision+1,*basis,status,event,body,digest))
         return expected_revision+1

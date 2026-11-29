@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from . import mission_outcomes
 from . import mission_state
 from . import mission_continuation
 from .token_usage import worker_turn_usage
@@ -101,6 +102,9 @@ def check(db, project, mission, tokens, reserve):
     row=db.execute('SELECT mode,ceiling FROM research_missions WHERE project=? AND mission=?',(project,mission)).fetchone()
     if not row:
         raise ValueError('missing mission authorization')
+    gate=mission_outcomes.dispatch_gate(db,(project,mission))
+    if gate is not None:
+        raise ValueError('mission admission suspended: '+gate)
     if row[1] is not None:
         used=db.execute('SELECT coalesce(sum(coalesce(used,reserved)),0) FROM agent_claims WHERE project=? AND mission=?',(project,mission)).fetchone()[0]
         if used+tokens+reserve>row[1]:
