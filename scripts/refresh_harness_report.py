@@ -21,6 +21,48 @@ BEGIN = '<!-- production-snapshot:begin -->'
 END = '<!-- production-snapshot:end -->'
 
 
+def v4_timer_trials(trials):
+    folder = trials/'v4-timer-recovery'
+    protocol = json.loads((folder/'protocol.json').read_bytes())
+    review = json.loads((folder/'verification.json').read_bytes())
+    if review['status'] != 'usable-with-scope' or review['packet_sha256'] != protocol['packet_sha256']:
+        raise ValueError('V4 verification is not bound to this packet')
+    reference = protocol['reference']
+    samples = {'full':[], 'index':[]}
+    rows = []
+    for number,(arm,verified) in enumerate(zip(protocol['order'],review['trials'],strict=True),1):
+        name = f'{number}-{arm}.json'
+        sample = json.loads((folder/name).read_bytes())
+        receipt,reply = sample['receipt'],sample['reply']
+        identity = receipt['identity']
+        if ((number,arm,identity['context_id'],identity['invocation_id'],sha(reply)) !=
+                (verified['trial'],verified['arm'],verified['context'],verified['invocation'],verified['response_sha256'])
+                or sha(reply)!=receipt['response_sha256'] or receipt['status']!='completed'
+                or receipt['tools'] or identity['model_id']!=review['model']):
+            raise ValueError('V4 native trial differs from its independent verification')
+        passed = (all(type(reply[k]) in (int,float) and abs(reply[k]-reference[k]) <= reference['tolerance']
+                      for k in ('muon_percent','adamw_percent')) and
+                  all(reply[k] is reference[k] for k in ('achieved','launch_now','measured_gain')) and
+                  type(reply['required_cards']) is int and reply['required_cards']==reference['required_cards'])
+        usage = receipt['usage']['total']
+        if verified['passed'] is not passed or usage['totalTokens']!=verified['settled']:
+            raise ValueError('V4 grading or usage differs from verified result')
+        samples[arm].append((usage,passed))
+    for arm,label in [('full','完整任务包'),('index','证据索引')]:
+        group = samples[arm]
+        cells = ''.join(f'<td>{median(u[k] for u,_ in group):,.0f}</td>'
+                        for k in ('inputTokens','cachedInputTokens','outputTokens'))
+        rows.append(f'<tr><th>{label}</th>{cells}<td>{sum(p for _,p in group)}/{len(group)}</td></tr>')
+    fraction = 1-median(u['inputTokens'] for u,_ in samples['index'])/median(u['inputTokens'] for u,_ in samples['full'])
+    return ('<details><summary>V4 性能决策恢复 · 证据索引对照</summary>'
+            f'<p>修订 34，同一模型、问题与证据。证据索引的输入中位数减少 {fraction:.1%}。'
+            '评分检查两项优化器计时占比、八卡约束、当前准入、假设扣时及 Mission 验收结论。'
+            '适用范围为这一道冻结题。</p><table><thead><tr><th>上下文</th><th>输入中位数</th>'
+            '<th>其中缓存输入</th><th>输出中位数</th><th>通过</th></tr></thead><tbody>'
+            + ''.join(rows) + '</tbody></table><a href="../../agent_doc/results/mission-context-v5-pilot/'
+            'v4-timer-recovery/verification.json">独立核验及逐次调用身份</a></details>')
+
+
 def successor_trials(trials):
     archive = trials/'successor-contract-ablation'
     rows = []
@@ -162,7 +204,7 @@ def render(ledger, catalog, scopes, trials):
                      '<a href="../../agent_doc/results/mission-v4-v5-registry/graph-rollback.json">'
                      '原始观测、哈希与独立核验</a></details>')
     return ('<section id="production-snapshot"><h2>生产 Mission 与上下文试验快照</h2>'
-            +''.join(cards)+rollback_view+successor_trials(trials)+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
+            +''.join(cards)+rollback_view+v4_timer_trials(trials)+successor_trials(trials)+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
             '<p>同一开发题的重复试验，输入为各阶段服务端计数。通过率仅适用于该题。</p>'
             '<table><thead><tr><th>方案</th><th>试验数</th><th>输入中位数</th><th>输入范围</th>'
             '<th>缓存输入中位数</th><th>非缓存输入中位数</th><th>输出中位数</th>'
