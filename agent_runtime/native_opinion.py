@@ -4,12 +4,12 @@ The supervisor supplies the evidence loader, model, host ledger and checkout.
 Review text selects neither executable callbacks nor local file paths.
 """
 import json
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from .codex_host import AppServer
 from .plan_review import sha
-from .mission_outcomes import MissionStartDenied, start_fence
+from .mission_outcomes import start_fence
 
 
 SCHEMA = {
@@ -94,20 +94,29 @@ class NativeOpinionConsumer:
         if not self.admission.reserve(worker,parent=None,project=self.project,cycle=spec['cycle'],
                                       tokens=self.reservation,budget=None,final_reserve=0,mission=self.mission):
             return self.lookup_opinion_consumption(key,spec)
-        started = False
+        # Thread setup can fail before turn/start. Reserve ambiguous usage only
+        # once the transport is allowed to send the actual inference request.
+        send_attempted = False
+
+        @contextmanager
+        def turn_fence():
+            nonlocal send_attempted
+            with start_fence(self.admission.store,self.project,self.mission,bound_revision=revision):
+                send_attempted = True
+                yield
+
         try:
             with closing(AppServer(self.profile['command'],self.tree,self.profile['timeout_seconds'])) as server:
                 prompt = ('Act as the successor primary. Independently evaluate the critic against the contract '
                           'and supplied evidence. Cite exact evidence keys and identify an executable next task. '
                           'Preserve negative results and call out unsupported claims. When opinion_evidence_key is present, '
                           'read the critic opinion from that evidence entry.\n'+prompt_packet(packet))
-                started = True
                 properties = dict(SCHEMA['properties'], evidence={
                     'type':'array','items':{'type':'string','enum':sorted(packet['evidence'])}})
                 identity, response, native = server.run(self.model,prompt,dict(SCHEMA,properties=properties),self.tree,
-                    start_fence=start_fence(self.admission.store,self.project,self.mission,bound_revision=revision))
-        except Exception as error:
-            if not started or isinstance(error,MissionStartDenied):
+                    start_fence=turn_fence())
+        except Exception:
+            if not send_attempted:
                 self.admission.settle(worker['identity'],0,outcome='not_started')
             raise
         delivered = dict(response,intent=key,mission=self.mission,consumer_session=identity['context_id'])

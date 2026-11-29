@@ -453,6 +453,33 @@ class SourceRecovery(unittest.TestCase):
                 self.assertEqual(host.outbox.record_incident.call_args.kwargs['evidence'], 'critic')
                 host.outbox.consume.assert_not_called()
 
+    def test_successor_transport_failure_charges_only_ambiguous_turn(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        from agent_runtime.native_opinion import NativeOpinionConsumer
+        for attempted in (False, True):
+            with self.subTest(attempted=attempted), tempfile.TemporaryDirectory() as tmp:
+                store = Store(Path(tmp)/'ledger')
+                admission = Mock(store=store)
+                consumer = NativeOpinionConsumer(admission,project='p',mission='m',tree=tmp,branch='b',
+                    output=tmp,profile=dict(command=['fixture'],timeout_seconds=1),model='fixture',
+                    reservation=10,load_evidence=lambda _: {'id':'evidence'})
+                server = Mock()
+                def run(*args, start_fence):
+                    if attempted:
+                        with start_fence:
+                            raise OSError('turn/start write interrupted')
+                    raise OSError('thread/start failed')
+                server.run.side_effect = run
+                with patch('agent_runtime.native_opinion.AppServer',return_value=server), patch(
+                        'agent_runtime.native_opinion.start_fence',return_value=nullcontext()):
+                    with self.assertRaises(OSError):
+                        consumer.consume_opinion('key',dict(task='t',cycle='c',opinion_mission='m'),{})
+                if attempted:
+                    admission.settle.assert_not_called()
+                else:
+                    admission.settle.assert_called_once_with('opinion-key',0,outcome='not_started')
+
     def test_revision_change_after_admission_blocks_native_successor_start(self):
         from unittest.mock import Mock
         from agent_runtime.native_opinion import NativeOpinionConsumer
