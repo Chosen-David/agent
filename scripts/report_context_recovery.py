@@ -22,7 +22,9 @@ def collect(folder):
         thread=identity['context_id']
         current=receipt['usage']['total']
         delta={k:current[k]-prior.get(thread,{}).get(k,0) for k in counters}
-        if any(v<0 for v in delta.values()) or delta['totalTokens']!=delta['inputTokens']+delta['outputTokens']:
+        if (any(type(v) is not int or v < 0 for v in delta.values()) or
+                delta['cachedInputTokens'] > delta['inputTokens'] or
+                delta['totalTokens'] != delta['inputTokens'] + delta['outputTokens']):
             raise ValueError('inconsistent native counters')
         prior[thread]=current
         rows.append(dict(stage=stage,thread=thread,**delta))
@@ -31,6 +33,9 @@ def collect(folder):
     for k in counters:
         if sum(r[k] for r in rows)!=score['usage'][k]:
             raise ValueError('cumulative usage counted twice or omitted')
+    uncached = sum(row['inputTokens'] - row['cachedInputTokens'] for row in rows)
+    if score['usage'].get('uncachedInputTokens') != uncached:
+        raise ValueError('uncached input differs from native receipts')
     return score,rows
 
 

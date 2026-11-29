@@ -58,13 +58,16 @@ def render(ledger, catalog, scopes, trials):
         if len(conditions)!=1 or any(s['passed'] != all(s['tests'].values()) for s in samples):
             raise ValueError('inconsistent model, fixture or grading')
         counts = [s['usage']['inputTokens'] for s in samples]
+        usage_cells = ''.join(f"<td>{median(s['usage'][key] for s in samples):,.0f}</td>"
+                              for key in ('cachedInputTokens','uncachedInputTokens','outputTokens'))
         rows.append(f"<tr><th>{arm}</th><td>{len(samples)}</td><td>{median(counts):,.0f}</td>"
-                    f"<td>{min(counts):,}–{max(counts):,}</td>"
+                    f"<td>{min(counts):,}–{max(counts):,}</td>{usage_cells}"
                     f"<td>{sum(s['passed'] for s in samples)}/{len(samples)}</td></tr>")
     return ('<section id="production-snapshot"><h2>生产 Mission 与上下文试验快照</h2>'
             +''.join(cards)+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
             '<p>同一开发题的重复试验，输入为各阶段服务端计数。通过率仅适用于该题。</p>'
             '<table><thead><tr><th>方案</th><th>试验数</th><th>输入中位数</th><th>输入范围</th>'
+            '<th>缓存输入中位数</th><th>非缓存输入中位数</th><th>输出中位数</th>'
             '<th>达到判据</th></tr></thead><tbody>'+''.join(rows)+'</tbody></table>'
             '<a href="../../agent_doc/results/mission-context-v5-pilot/protocol.md">协议及方案定义</a>'
             '</details></section>')
