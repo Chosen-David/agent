@@ -7,6 +7,15 @@ from tempfile import TemporaryDirectory
 
 
 CASES = [
+    ('native_opinion', 'test_opinion_context',
+     'OpinionContext.test_bound_digest_does_not_excuse_invalid_successor_reply',
+     "if response['disposition'] not in SCHEMA['properties']['disposition']['enum']:",
+     'if False:', 'True is not false'),
+    ('native_opinion', 'test_opinion_context',
+     'OpinionContext.test_receipt_recovery_preserves_unknown_model_usage',
+     "self.admission.settle('opinion-'+key,used,outcome='released')",
+     "self.admission.settle('opinion-'+key,used or 0,outcome='released')", 'expected call not found'),
+
     ('scripts/supervise_training_continuation','test_training_continuation_recovery',
      'SourceRecovery.test_restart_after_catalog_commit_before_continuation_ack',
      'self.record_followup(key,revision,response)\n        return True',
