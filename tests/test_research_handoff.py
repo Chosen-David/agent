@@ -105,6 +105,27 @@ class HandoffIntegration(unittest.TestCase):
         self.assertFalse(self.launch.exists())
 
 
+    def test_replaced_training_owner_cannot_publish_terminal_review(self):
+        import time
+        from agent_runtime.training_claim import execute
+        self.time = time.time()
+        self.h.service('reviewer', True, 'CPU fixture')
+        spec = dict(self.s, task='terminal-review')
+        request = dict(family='family', trajectory='trial', goal='endpoint', purpose='test',
+                       mode='NEW_TRAIN', scientific_context={'scope':'owner fence'},
+                       evidence_gap='test', review_handoff=spec)
+        program = """import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE training_claims SET owner='replacement', status='claimed', rc=NULL")
+"""
+        path = self.root/'catalog'
+        with self.assertRaisesRegex(ValueError, 'ownership changed'):
+            execute(path, request, [sys.executable, '-c', program, str(path)])
+        self.assertEqual(self.h.db.execute(
+            "SELECT count(*) FROM research_reviews WHERE task='terminal-review'").fetchone()[0], 0)
+        self.assertEqual(tuple(self.h.db.execute(
+            "SELECT owner,status,rc FROM training_claims").fetchone()), ('replacement','claimed',None))
+
     def test_required_consumer_before_gpu(self):
         from agent_runtime.training_claim import execute
         req=dict(family='f',trajectory='t',goal='g',purpose='test',mode='NEW_TRAIN',

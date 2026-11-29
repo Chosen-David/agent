@@ -197,12 +197,14 @@ def execute(database, request, command, *, adapter=None):
             except subprocess.TimeoutExpired:
                 continue
         with db:
+            # Fence every effect of completion under the same owner and transaction.
+            db.execute('BEGIN IMMEDIATE')
+            updated = db.execute("UPDATE training_claims SET heartbeat=?,status=?,rc=? WHERE claim=? AND owner=?",
+                                 (time.time(),'awaiting-validation' if rc==0 else 'failed',rc,key,owner))
+            if updated.rowcount != 1:
+                raise ValueError('training ownership changed before exit settlement')
             if rc==0 and review_spec:
-                # Publish the completed claim and its consumer in one transaction.
-                db.execute('BEGIN IMMEDIATE')
                 ResearchHandoff.insert(db,review_spec,time.time())
-            db.execute('UPDATE training_claims SET heartbeat=?,status=?,rc=? WHERE claim=? AND owner=?',
-                       (time.time(),'awaiting-validation' if rc==0 else 'failed',rc,key,owner))
             db.execute("UPDATE training_reservations SET released=1 WHERE claim=? AND EXISTS(SELECT 1 FROM training_claims WHERE claim=? AND owner=?)",(key,key,owner))
         return rc if rc>=0 else 128-rc
     finally:
