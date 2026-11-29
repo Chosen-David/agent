@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from agent_runtime.core import Store
 from agent_runtime.research_workers import Admission, run_endpoint_review
+from agent_runtime.research_watchdog import ResearchWatchdog
 from agent_runtime.resource_governor import CONTRACT_FIELDS, authorize, record_contract
 from scripts.supervise_training_continuation import ReviewSealError, TrainingHost
 
@@ -34,27 +35,33 @@ class EndpointDelivery(unittest.TestCase):
             comparison = root/'comparison.json'
             comparison.write_text(json.dumps(dict(claim='job',owner='owner')))
             digest = hashlib.sha256(comparison.read_bytes()).hexdigest()
-            review = dict(source_sha256=digest,incidence='event',limitations=['one trial'],continuation_prompt='audit')
-            child = root/'child'
-            child.write_text("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\nsys.stdin.read()\n"
-                             +"Path('out/review.json').write_text("+repr(json.dumps(review))+")\n")
-            child.chmod(0o700)
-            with patch('agent_runtime.worker_preflight.check',return_value='workspace-write'), \
-                 patch('agent_runtime.handoff_basis.basis_context',return_value={'payload':'{}'}):
-                result = run_endpoint_review(admission,critic,incident='event',comparison_sha256=digest,
-                    contract_revision=1,codex=child,project=scope[0],mission=scope[1],cycle='training',
-                    primary='primary',budget=None,tokens=10,final_reserve=0,root=root,basis={},request={},objective='fixture')
-            self.assertEqual(result,0)
+            target = Path(critic['output'])/'review.json'
+            review = dict(source_sha256=digest,limitations=['one trial'],continuation_prompt='audit')
+            def dispatch(role, incident, sample):
+                self.assertEqual(role,'critic')
+                review['incidence'] = incident
+                child = root/'child'
+                child.write_text("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\nsys.stdin.read()\n"
+                                 +"Path('out/review.json').write_text("+repr(json.dumps(review))+")\n")
+                child.chmod(0o700)
+                with patch('agent_runtime.worker_preflight.check',return_value='workspace-write'), \
+                     patch('agent_runtime.handoff_basis.basis_context',return_value={'payload':'{}'}):
+                    result = run_endpoint_review(admission,critic,incident=incident,comparison_sha256=digest,
+                        contract_revision=1,codex=child,project=scope[0],mission=scope[1],cycle='training',
+                        primary='primary',budget=None,tokens=10,final_reserve=0,root=root,basis={},request={},objective='fixture')
+                self.assertEqual(result,0)
+                return dict(incident=incident,execution_id=critic['identity'],artifact=str(target))
+            sample = dict(event='completion_claim',goal_state='unfinished',external_block=False,
+                          active_consumer=False,evidence_sha256=digest,mission=scope[1])
+            watchdog = ResearchWatchdog(admission.store)
+            self.assertEqual(watchdog.observe(root,sample,dispatch=dispatch),'dispatched')
+            restarted = ResearchWatchdog(Store(root/'ledger'))
+            self.assertEqual(restarted.observe(root,sample,dispatch=lambda *_:self.fail('duplicate critic')),'dispatched')
             host = TrainingHost.__new__(TrainingHost)
             host.admission = Admission(Store(root/'ledger'))
             host.scope = scope
-            host.c = dict(critic_worker='critic',comparison=str(comparison),watchdog_project='project')
+            host.c = dict(critic_worker='critic',comparison=str(comparison),watchdog_project=str(root.resolve()))
             host.attempt_ref = dict(run_id='training',claim='job',owner='owner')
-            target = Path(critic['output'])/'review.json'
-            with host.admission.store.transaction() as db:
-                db.execute('CREATE TABLE research_dispatch(project,incident,role,receipt)')
-                db.execute('INSERT INTO research_dispatch VALUES(?,?,?,?)',
-                           ('project','event','critic',json.dumps(dict(execution_id='critic',artifact=str(target)))))
             self.assertEqual(host.reviewer()['critic_review'],review)
             target.write_text(json.dumps(dict(review,continuation_prompt='different')))
             with self.assertRaisesRegex(ReviewSealError,'digest'):
