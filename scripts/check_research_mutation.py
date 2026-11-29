@@ -7,6 +7,11 @@ from tempfile import TemporaryDirectory
 
 
 CASES = [
+    ('scripts/supervise_training_continuation','test_training_continuation_recovery',
+     'SourceRecovery.test_terminal_wakeup_dispatches_configured_review_only_when_evidence_exists',
+     "if contract['basis'][0] != self.c.get('existing_contract_revision',1):",
+     "if self.reviewer() is None and contract['basis'][0] != self.c.get('existing_contract_revision',1):",
+     'SuccessorReconciliationError not raised'),
     ('mission_intake','test_mission_intake',
      'Intake.test_release_readiness_requires_current_verified_acceptance_and_matching_ref',
      "if output.splitlines() != [release['commit']+'\\t'+ref]:",
