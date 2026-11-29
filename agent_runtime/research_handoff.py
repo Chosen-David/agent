@@ -26,6 +26,10 @@ class ResearchHandoff:
           seq INTEGER PRIMARY KEY, task TEXT, at REAL, state TEXT, reason TEXT);
         CREATE TABLE IF NOT EXISTS research_opinion_consumption(
           task TEXT PRIMARY KEY, intent TEXT UNIQUE NOT NULL, receipt TEXT);
+        CREATE TABLE IF NOT EXISTS research_followup_tasks(
+          task TEXT PRIMARY KEY, mission TEXT NOT NULL, review TEXT NOT NULL UNIQUE,
+          instruction TEXT NOT NULL, evidence TEXT NOT NULL, disposition TEXT NOT NULL,
+          state TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS research_services(
           pool TEXT PRIMARY KEY, heartbeat REAL, available INTEGER, reason TEXT);
         """)
@@ -191,6 +195,11 @@ class ResearchHandoff:
         with self.db:
             self.db.execute('UPDATE research_opinion_consumption SET receipt=? WHERE task=? AND intent=?',
                             (encoded,task,key))
+            # A durable proposed task preserves the consumer's decision even when
+            # the primary exits immediately. Scheduling has its own authorization.
+            self.db.execute('INSERT INTO research_followup_tasks VALUES(?,?,?,?,?,?,?)',
+                            (key,spec['opinion_mission'],task,response['next_task'],
+                             json.dumps(response['evidence']),response['disposition'],'proposed'))
             self._event(task,'opinion-consumed',key)
         return 'opinion-consumed'
 

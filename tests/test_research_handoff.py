@@ -158,6 +158,8 @@ class OpinionDeliveryTests(unittest.TestCase):
             import json
             self.assertEqual(json.loads(row[0])['disposition'],'reject')
             self.assertEqual(host.launches,1)
+            proposed=restored.db.execute('SELECT mission,instruction,state FROM research_followup_tasks').fetchall()
+            self.assertEqual([tuple(row) for row in proposed],[('V5','retain paired baseline','proposed')])
             self.assertEqual(restored.db.execute("SELECT count(*) FROM research_events WHERE state='opinion-consumed'").fetchone()[0],1)
 
     def test_crash_before_primary_creation_can_use_host_atomic_ensure(self):
