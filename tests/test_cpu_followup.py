@@ -131,6 +131,39 @@ with patch('agent_runtime.cpu_followup.subprocess.Popen',side_effect=lambda *a,*
             with self.assertRaisesRegex(ValueError,'changed'):
                 load_followup_adapter(path,pin)
 
+    def test_pinned_choices_select_only_the_matching_experiment_and_recover_receipt(self):
+        from scripts.supervise_training_continuation import load_followup_adapter
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            choices = []
+            for number in (5,7):
+                script = root/f'worker-{number}.py'
+                script.write_text(f'print({number})')
+                choices.append(dict(proposal=dict(task='same',instruction=str(number)),directory=str(root),
+                                    script=str(script),script_sha256=digest(script.read_bytes()),
+                                    result_sha256=digest(canonical(number)),timeout=10))
+            path = root/'choices.json'
+            def load(entries):
+                path.write_text(json.dumps(dict(schema='cpu-reproduction-set/v1',choices=entries)))
+                return load_followup_adapter(path,digest(path.read_bytes()))
+            with self.assertRaisesRegex(ValueError,'distinct'):
+                load([choices[0],choices[0]])
+            a = load(choices)
+            proposal = choices[1]['proposal']
+            binding = a.authorize_followup(proposal)
+            self.assertIsNone(a.authorize_followup(dict(task='same',instruction='other')))
+            with self.assertRaisesRegex(ValueError,'unbound'):
+                a.ensure_followup('same',proposal,a.authorize_followup(choices[0]['proposal']))
+            a.ensure_followup('same',proposal,binding)
+            recovered = load(choices)
+            for _ in range(100):
+                receipt = recovered.lookup_followup('same',proposal,binding)
+                if receipt is not None:
+                    break
+                time.sleep(.05)
+            self.assertTrue(recovered.verify_followup('same',proposal,binding,receipt))
+            self.assertFalse((root/digest(canonical(choices[0]['proposal']))).exists())
+
     def test_changed_input_blocks_launch_and_changed_during_run_blocks_acceptance(self):
         for change_before in (True,False):
             with self.subTest(change_before=change_before), tempfile.TemporaryDirectory() as tmp:

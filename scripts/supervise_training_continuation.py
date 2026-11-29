@@ -67,15 +67,21 @@ def load_followup_adapter(path, expected_sha256=None):
     if expected_sha256 is not None and hashlib.sha256(source).hexdigest() != expected_sha256:
         raise ValueError('follow-up adapter changed since selection')
     if path.suffix == '.json':
-        from agent_runtime.cpu_followup import CPUReproduction
+        from agent_runtime.cpu_followup import CPUProposalSet, CPUReproduction
         if not expected_sha256:
             raise ValueError('CPU reproduction policy requires an explicit SHA-256')
         policy = json.loads(source)
-        if policy.pop('schema',None) != 'cpu-reproduction/v1':
+        schema = policy.pop('schema',None)
+        if schema == 'cpu-reproduction-set/v1' and set(policy) == {'choices'} and isinstance(policy['choices'],list):
+            choices = policy['choices']
+        elif schema == 'cpu-reproduction/v1':
+            choices = [policy]
+        else:
             raise ValueError('unsupported follow-up policy schema')
-        if not all(Path(policy[name]).is_absolute() for name in ('directory','script')):
+        if not all(Path(choice[name]).is_absolute() for choice in choices for name in ('directory','script')):
             raise ValueError('CPU reproduction policy requires absolute host paths')
-        return CPUReproduction(**policy)
+        adapters = [CPUReproduction(**choice) for choice in choices]
+        return adapters[0] if schema == 'cpu-reproduction/v1' else CPUProposalSet(adapters)
     namespace = dict(__file__=str(path), __name__='<run_path>', __package__='')
     exec(compile(source,str(path),'exec'),namespace)
     names = ('authorize_followup','ensure_followup','verify_followup')

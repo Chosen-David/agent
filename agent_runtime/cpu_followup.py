@@ -111,6 +111,36 @@ class CPUReproduction:
                 digest(canonical(value)) == receipt['json_sha256'] == binding['expected_json_sha256'])
 
 
+class CPUProposalSet:
+    """Route exact approved proposals to their original CPU reproduction adapters."""
+
+    def __init__(self, adapters):
+        self.adapters = {adapter.proposal_digest:adapter for adapter in adapters}
+        if not adapters or len(self.adapters) != len(adapters):
+            raise ValueError('CPU policies require distinct, nonempty proposal choices')
+
+    def select(self, proposal):
+        return self.adapters.get(digest(canonical(proposal)))
+
+    def authorize_followup(self, proposal):
+        adapter = self.select(proposal)
+        return adapter.authorize_followup(proposal) if adapter else None
+
+    def ensure_followup(self, key, proposal, binding):
+        adapter = self.select(proposal)
+        if adapter is None:
+            raise ValueError('unbound CPU calculation')
+        return adapter.ensure_followup(key,proposal,binding)
+
+    def lookup_followup(self, key, proposal, binding):
+        adapter = self.select(proposal)
+        return adapter.lookup_followup(key,proposal,binding) if adapter else None
+
+    def verify_followup(self, key, proposal, binding, receipt):
+        adapter = self.select(proposal)
+        return bool(adapter and adapter.verify_followup(key,proposal,binding,receipt))
+
+
 def calculate(target, binding):
     status = dict(binding_sha256=digest(canonical(binding)), host_pid=os.getpid(),
                   boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip())
