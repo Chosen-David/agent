@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 
-def collect(folder):
+def collect(folder, *, seen_threads=None):
     score=json.loads((folder/'score.json').read_text())
     stages={'A':['answer'],'B':['compact','answer'],'C':['answer'],
             'D':['retrieve','answer'],'E':['retrieve','answer'],
@@ -36,6 +36,10 @@ def collect(folder):
     uncached = sum(row['inputTokens'] - row['cachedInputTokens'] for row in rows)
     if score['usage'].get('uncachedInputTokens') != uncached:
         raise ValueError('uncached input differs from native receipts')
+    if seen_threads is not None:
+        if seen_threads.intersection(prior):
+            raise ValueError('native session reused across independent trials')
+        seen_threads.update(prior)
     return score,rows
 
 
@@ -76,8 +80,9 @@ def opinion_comparison(root):
 
 def render(root):
     body=[]
+    seen_threads = set()
     for folder in sorted(root.glob('trial-*')):
-        score,rows=collect(folder)
+        score,rows=collect(folder, seen_threads=seen_threads)
         usage=score['usage']
         values=[folder.name,','.join(r['stage'] for r in rows),rows[0]['inputTokens'],
                 rows[-1]['totalTokens'],usage['cachedInputTokens'],usage['uncachedInputTokens'],

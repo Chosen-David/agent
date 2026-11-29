@@ -18,7 +18,10 @@ class RecoveryReportTests(unittest.TestCase):
             (root/'score.json').write_text(json.dumps(dict(arm='D',model='model',usage=total)))
             (root/'retrieve.json').write_text(json.dumps(receipt('one',6,1)))
             (root/'answer.json').write_text(json.dumps(receipt('one',20,3)))
-            _,rows=collect(root)
+            seen = set()
+            _,rows=collect(root, seen_threads=seen)
+            with self.assertRaisesRegex(ValueError,'across independent trials'):
+                collect(root, seen_threads=seen)
             self.assertEqual([row['totalTokens'] for row in rows],[7,16])
             score = json.loads((root/'score.json').read_bytes())
             score['usage']['uncachedInputTokens'] -= 1

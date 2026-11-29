@@ -50,8 +50,9 @@ def render(ledger, catalog, scopes, trials):
                          f"<p>状态摘要 <code>{packet['state_sha256']}</code></p></details></article>")
     rows = []
     conditions = set()
+    seen_threads = set()
     for arm in 'ABCDE':
-        samples = [collect(p)[0] for p in sorted(trials.glob('trial-*-'+arm))]
+        samples = [collect(p, seen_threads=seen_threads)[0] for p in sorted(trials.glob('trial-*-'+arm))]
         if not samples or any(s['arm']!=arm for s in samples):
             raise ValueError('missing or mismatched trial arm '+arm)
         conditions.update((s['model'],s['inputs_sha256'],tuple(sorted(s['tests']))) for s in samples)
