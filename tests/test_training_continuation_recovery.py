@@ -99,6 +99,42 @@ class SourceRecovery(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT state FROM mission_continuations').fetchone()[0],'consumed')
             host.consumer.ensure_opinion_consumption.assert_not_called()
 
+    def test_trusted_followup_adapter_runs_once_and_stale_contract_is_blocked(self):
+        from agent_runtime.research_handoff import ResearchHandoff
+        from scripts.supervise_training_continuation import load_followup_adapter
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.scope = ('p','m')
+            host.c = dict(catalog=str(host.folder/'catalog'))
+            host.admission = Admission(Store(host.folder/'ledger'))
+            store = host.admission.store
+            authorize(store,*host.scope,'goal-driven','ticket')
+            record_contract(store,*host.scope,dict.fromkeys(CONTRACT_FIELDS,'ticket'),
+                            expected_revision=0,approval='ticket',verify_approval=lambda *args:True)
+            catalog = ResearchHandoff(host.c['catalog'])
+            self.addCleanup(catalog.db.close)
+            for key in ('first','second'):
+                catalog.record_verified_followup(key,'m','endpoint:'+key,
+                    dict(next_task='compute',evidence=['raw'],disposition='adopt'),
+                    contract=dict(project='p',revision=1,approval='ticket',contract_sha256='a'*64))
+            plugin = host.folder/'adapter.py'
+            plugin.write_text("from pathlib import Path\n"
+                              "def authorize_followup(p): return {'capability':'compute'}\n"
+                              "def ensure_followup(key,p,b):\n"
+                              "    Path(__file__).with_name(key).touch(exist_ok=False)\n"
+                              "    return {'value':sum([1,2])}\n"
+                              "def verify_followup(key,p,b,r): return r['value']==3\n")
+            host.followup_adapter = load_followup_adapter(plugin)
+            host.advance_verified_task('first',1)
+            host.advance_verified_task('first',1)
+            self.assertEqual(json.loads((host.folder/'followup-status.json').read_bytes())['state'],'completed')
+            record_contract(store,*host.scope,dict(dict.fromkeys(CONTRACT_FIELDS,'ticket'),scope='new scope'),
+                            expected_revision=1,approval='new-ticket',verify_approval=lambda *args:True)
+            host.advance_verified_task('second',1)
+            self.assertEqual(json.loads((host.folder/'followup-status.json').read_bytes())['state'],'stale-contract')
+            self.assertFalse((host.folder/'second').exists())
+
     def test_verified_retirement_successor_enqueues_before_ack(self):
         from unittest.mock import Mock
         host = TrainingHost.__new__(TrainingHost)

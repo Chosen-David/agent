@@ -8,9 +8,11 @@ from contextlib import closing
 import hashlib
 import json
 import os
+import runpy
 from pathlib import Path
 import sys
 import time
+from types import SimpleNamespace
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -54,7 +56,18 @@ class TrainingEndpointError(RuntimeError):
     """The pinned training attempt cannot supply a validated successful endpoint."""
 
 
+def load_followup_adapter(path):
+    """The operator selects this executable file, outside model-provided configuration."""
+    namespace = runpy.run_path(str(path.resolve(strict=True)))
+    names = ('authorize_followup','ensure_followup','verify_followup')
+    if not all(callable(namespace.get(name)) for name in names):
+        raise ValueError('follow-up adapter requires authorize, ensure and verify callbacks')
+    return SimpleNamespace(**{name:namespace[name] for name in names})
+
+
 class TrainingHost:
+    followup_adapter = None
+
     def __init__(self, config, folder):
         self.c=config
         self.folder=folder
@@ -263,7 +276,19 @@ class TrainingHost:
         self.record_followup(key,revision,response)
         atomic_json(self.folder/'endpoint-consumption.json',dict(key=key,response=response,
                     contract_revision=revision,attempt=self.attempt_ref))
+        self.advance_verified_task(key,revision)
         return 'consumed'
+
+    def advance_verified_task(self,key,revision):
+        if self.followup_adapter is None:
+            return
+        with self.admission.store.transaction() as db:
+            state = dispatch_gate(db,self.scope,bound_revision=revision)
+        if state is None:
+            handoff = ResearchHandoff(self.c['catalog'])
+            with closing(handoff.db):
+                state = handoff.advance_followup(key,self.followup_adapter)
+        atomic_json(self.folder/'followup-status.json',dict(task=key,contract_revision=revision,state=state))
 
     def record_followup(self,key,revision,response):
         handoff = ResearchHandoff(self.c['catalog'])
@@ -305,6 +330,8 @@ class TrainingHost:
         response = json.loads(row['receipt'])
         if not self.verify_successor_delivery(key,row['session'],contract,response):
             raise SuccessorReconciliationError('historical successor receipt failed verification')
+        if self.followup_adapter is not None:
+            self.advance_verified_task(key,contract['basis'][0])
         return 'consumed'
 
     def reconcile_review_dispatch(self, incident):
@@ -489,6 +516,8 @@ class TrainingHost:
                         native=json.loads(self.consumer._receipt(intent)['native']),attempt=self.attempt(),
                         reviewed=self.reviewer(),time_ns=time.monotonic_ns()))
                     atomic_json(self.folder/'service.json',status)
+                    if self.followup_adapter is not None:
+                        self.reconcile_retired_followup()
                     return
             atomic_json(self.folder/'service.json',status)
             time.sleep(1 if status['state']=='waiting-for-source' else self.c['poll_seconds'])
@@ -499,9 +528,12 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint','reconcile_endpoint','reconcile_retired_followup'])
     parser.add_argument('config',type=Path)
+    parser.add_argument('--followup-adapter',type=Path,help='operator-selected trusted follow-up executor')
     args=parser.parse_args()
     folder=args.config.resolve().parent
     host=TrainingHost(read(args.config),folder)
+    if args.followup_adapter:
+        host.followup_adapter = load_followup_adapter(args.followup_adapter)
     try:
         result = getattr(host,args.mode)()
         if result is not None:
