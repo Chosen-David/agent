@@ -326,6 +326,12 @@ class TrainingHost:
                 remaining = self.c['deadline_epoch'] - time.time()
                 delay = max(0,min(remaining,max(1,self.c['poll_seconds'])))
                 status['next_poll_epoch'] = time.time()+delay
+            elif state == 'awaiting-authorization':
+                status['recovery'] = ('Check the registered proposal against the approved mission, revision '
+                                      'and executor policy. Resume the original task after a matching binding exists.')
+            elif state == 'awaiting-contract-reconciliation':
+                status['recovery'] = ('Recover the approved contract binding from the original successor receipt '
+                                      'before submitting this task.')
             elif state == 'unverified':
                 status['recovery'] = 'reconcile original execution evidence before acceptance'
             atomic_json(self.folder/'followup-status.json',status)

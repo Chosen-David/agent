@@ -162,6 +162,11 @@ class SourceRecovery(unittest.TestCase):
                 dict(next_task='compute',evidence=['raw'],disposition='adopt'),
                 contract=dict(project='p',revision=1,approval='ticket',contract_sha256='a'*64))
             self.assertEqual(host.advance_verified_task('foreign',1),'awaiting-authorization')
+            waiting = json.loads((host.folder/'followup-status.json').read_bytes())
+            self.assertEqual((waiting['task'], waiting['contract_revision'], waiting['state']),
+                             ('foreign', 1, 'awaiting-authorization'))
+            self.assertIn('matching binding', waiting['recovery'])
+            self.assertNotIn('next_poll_epoch', waiting)
             self.assertFalse((host.folder/'foreign').exists())
             host.advance_verified_task('first',1)
             host.advance_verified_task('first',1)
