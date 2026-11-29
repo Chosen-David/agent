@@ -148,7 +148,8 @@ def evidence_index(packet):
     index['catalog'] = []
     for node in packet['nodes']:
         entry = dict(id=node['id'],kind=node['kind'],links=node['links'])
-        if node['kind'] in ('decision','question') or node['links'].get('contradicts'):
+        if (node['kind'] in ('decision','question') or node['links'].get('contradicts') or
+                node['kind'] == 'evidence' and node['id'] in packet.get('focus', ())):
             entry['summary'] = node['summary']
         observation = packet.get('experiment_observations',{}).get(node['id'])
         if observation:

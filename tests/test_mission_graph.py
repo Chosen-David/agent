@@ -246,8 +246,14 @@ class MissionGraphTests(unittest.TestCase):
         g.append('r','evidence','counterexample',links={'observed_in':['e'],'contradicts':['h']},
                  source='registry:result',basis=(1,3))
         g.append('x','question','unrelated',links={},basis=(1,4))
+        g.append('paired','evidence','three blocks reversed',links={'observed_in':['e']},
+                 source='registry:paired',basis=(1,5))
         packet=compile_packet(g.snapshot(),focus=['h'],role='critic')
         idx=evidence_index(packet)
+        self.assertNotIn('summary',next(n for n in idx['catalog'] if n['id']=='paired'))
+        focused=evidence_index(compile_packet(g.snapshot(),focus=['paired'],role='executor'))
+        self.assertEqual(next(n['summary'] for n in focused['catalog'] if n['id']=='paired'),
+                         'three blocks reversed')
         self.assertEqual(next(n['summary'] for n in idx['catalog'] if n['id']=='r'),'counterexample')
         found=retrieve_nodes(packet,['r','r'],state_sha256=idx['state_sha256'])
         self.assertEqual([n['id'] for n in found['nodes']],['r'])
