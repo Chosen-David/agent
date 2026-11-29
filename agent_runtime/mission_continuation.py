@@ -13,6 +13,10 @@ def migrate(db):
         state TEXT NOT NULL CHECK(state IN ('prepared','armed','dispatching','claimed','consumed')),
         supervisor TEXT, session TEXT UNIQUE, receipt TEXT,
         PRIMARY KEY(project,mission,source))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS mission_continuation_incidents(
+        intent TEXT NOT NULL, stage TEXT NOT NULL, detail TEXT NOT NULL,
+        at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(intent,stage,detail))""")
 
 
 def _json(value):
@@ -63,6 +67,24 @@ class Continuations:
         if row is None:
             raise KeyError(intent)
         return row
+
+    def record_incident(self, intent, supervisor, *, reason, recovery, evidence):
+        if not all(_text(item) for item in (supervisor, reason, recovery, evidence)):
+            raise ValueError('incident needs supervisor, reason, evidence and recovery condition')
+        with self.store.transaction() as db:
+            row = self._row(db, intent)
+            if row['supervisor'] != supervisor or row['state'] not in ('armed','dispatching','claimed'):
+                raise ValueError('incident requires an active owned continuation')
+            detail = _json(dict(reason=reason, recovery=recovery, evidence=evidence))
+            db.execute('INSERT OR IGNORE INTO mission_continuation_incidents(intent,stage,detail) VALUES(?,?,?)',
+                       (intent,row['state'],detail))
+
+    def incidents(self, intent):
+        with self.store.transaction() as db:
+            self._row(db, intent)
+            return [dict(stage=stage, at=at, **json.loads(detail)) for stage, at, detail in
+                    db.execute('SELECT stage,at,detail FROM mission_continuation_incidents WHERE intent=? ORDER BY rowid',
+                               (intent,))]
 
     def arm(self, intent, supervisor):
         """Trusted supervisor accepts wake responsibility. Only then may source retire."""

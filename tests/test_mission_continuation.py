@@ -95,6 +95,15 @@ Continuations(Store(sys.argv[1]),'project','mission').advance(sys.argv[2], Host(
             self.assertEqual(c.poll('service', host)[key], 'awaiting-supervisor')
             host.accepted = host.ready = True
             self.assertEqual(c.poll('service', host)[key], 'armed')
+            incident = dict(reason='missing signed review', recovery='obtain authenticated review', evidence='critic')
+            for _ in range(2):
+                c.record_incident(key, 'service', **incident)
+            with self.assertRaises(ValueError):
+                c.record_incident(key, 'different-service', **incident)
+            recovered = Continuations(Store(store.path), 'p', 'm').incidents(key)
+            self.assertEqual(len(recovered), 1)
+            self.assertEqual(recovered[0]['stage'], 'armed')
+            self.assertEqual(recovered[0]['recovery'], incident['recovery'])
             self.assertEqual(c.retirement_receipt('old', key)['supervisor'], 'service')
             with self.assertRaisesRegex(ValueError, 'identity mismatch'):
                 c.retirement_receipt('different', key)

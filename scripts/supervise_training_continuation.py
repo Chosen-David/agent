@@ -40,6 +40,10 @@ def process_identity(pid):
     return dict(pid=pid,start_ticks=ticks,boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip())
 
 
+class ReviewSealError(ValueError):
+    pass
+
+
 class TrainingHost:
     def __init__(self, config, folder):
         self.c=config
@@ -166,7 +170,7 @@ class TrainingHost:
             review_bytes = target.read_bytes()
             seal = json.loads(row['process_record'] or '{}').get('accepted_artifact')
             if seal != dict(name=target.name, sha256=hashlib.sha256(review_bytes).hexdigest()):
-                raise ValueError('independent critic receipt lacks matching accepted content digest')
+                raise ReviewSealError('independent critic receipt lacks matching accepted content digest')
             review=json.loads(review_bytes)
             data=Path(self.c['comparison']).read_bytes()
             if review['source_sha256']!=hashlib.sha256(data).hexdigest():
@@ -251,7 +255,15 @@ class TrainingHost:
                     return
             if intent:
                 self.outbox.arm(intent,self.c['supervisor'])
-                state=self.outbox.advance(intent,self)
+                try:
+                    state=self.outbox.advance(intent,self)
+                except ReviewSealError as error:
+                    self.outbox.record_incident(intent,self.c['supervisor'],reason=str(error),
+                        recovery='Reconcile the original accepted bytes or bind a separately authenticated review.',
+                        evidence=self.c['critic_worker'])
+                    status.update(intent=intent,state='review-reconciliation-required',reason=str(error))
+                    atomic_json(self.folder/'service.json',status)
+                    return
                 status.update(intent=intent,state=state)
                 if state=='claimed':
                     r=self.consumer.lookup_opinion_consumption(intent,self.spec())
