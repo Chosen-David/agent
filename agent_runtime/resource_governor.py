@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from . import mission_state
 from .token_usage import worker_turn_usage
 
 
@@ -16,6 +17,7 @@ def migrate(db):
         project TEXT NOT NULL, mission TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
         approval TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project,mission,revision),
         UNIQUE(project,mission,approval))""")
+    mission_state.migrate(db)
     if 'mission' not in {r[1] for r in db.execute('PRAGMA table_info(agent_claims)')}:
         db.execute('ALTER TABLE agent_claims ADD COLUMN mission TEXT')
 
