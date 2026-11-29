@@ -20,6 +20,7 @@ from agent_runtime.mission_continuation import Continuations
 from agent_runtime.mission_experiments import bind_experiment,read_attempt
 from agent_runtime.mission_outcomes import start_fence
 from agent_runtime.mission_state import MissionGraph
+from agent_runtime.mission_views import compile_packet
 from agent_runtime.native_opinion import NativeOpinionConsumer
 from agent_runtime.plan_review import sha
 from agent_runtime.research_workers import Admission,git
@@ -85,21 +86,24 @@ class TrainingHost:
         sent=False
         try:
             with closing(AppServer(self.profile['command'],ROOT,self.profile['timeout_seconds'])) as server:
+                packet = compile_packet(self.graph.snapshot(), focus=[node], role='primary')
                 prompt=('You are the logical primary at a running training handoff. All immediate work on this '
                         'specific endpoint is complete. The existing external owner will continue training and '
                         'the independent critic will evaluate the terminal result. Choose action retire or continue '
                         'for this physical session only. Both choices preserve the mission. Describe the next '
-                        'CPU-only task after receipt. Do not request a duplicate launch.\n'+json.dumps(self.graph.snapshot()))
+                        'CPU-only task after receipt. Do not request a duplicate launch.\n'+json.dumps(packet, ensure_ascii=False, separators=(',', ':')))
                 sent=True
                 identity,answer,receipt=server.run(c['model'],prompt,schema,ROOT,
                     start_fence=start_fence(self.admission.store,*self.scope,bound_revision=1))
                 known_usage=receipt['usage']['total']['totalTokens']
                 source=identity['context_id']
-                source_record = dict(native=receipt,answer=answer,process=process_identity(server.process.pid))
+                source_record = dict(native=receipt,answer=answer,process=process_identity(server.process.pid),
+                                     context=dict(basis=packet['basis'], state_sha256=packet['state_sha256'],
+                                                  role=packet['role'], focus=packet['focus']))
                 if answer['action'].strip().lower()!='retire':
                     atomic_json(self.folder/'source.json', source_record)
                     raise RuntimeError('source declined physical retirement')
-                contract=dict(basis=list(self.graph.snapshot()['basis']),task='wait for reviewed endpoint',
+                contract=dict(basis=list(packet['basis']),task='wait for reviewed endpoint',
                     worktree=str(ROOT),commit=git(ROOT,'rev-parse','HEAD'),nodes=[node],completed=['adopted live producer identity'],
                     external_jobs=[self.attempt_ref['claim']],evidence=[self.attempt_ref['request_sha256']],
                     unresolved=['formal outcome and independent limitations'],next_task=answer['next_task'],

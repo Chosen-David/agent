@@ -1,10 +1,18 @@
 # Mission-centric Agent Harness 2.0
 
+Task-ID: MISSION-HARNESS-2
+Date: 2026-11-29
+
+## Plan
+
+
 状态 IN_PROGRESS。基点 ecc3441b。用户要求按 Phase 0–7 实施，阶段分别独立验收。开发树 /home/wangyuanshuo/mission-harness-v2，生产训练保留原认领。源码与机器运行资料分开管理。
 
 ## 验收范围
 
 先审计现有代码、完整阅读指定研究材料并记录旧上下文及能力基线。合同与状态统一后，验证主 AI 正常退出、意外退出、Supervisor 重启、重复通知、外部作业对账和新 Session 回执。研究图、合同、复核、资源和会话记录应支持同版本的 HTML 与结构化接力包。完成五组上下文消融、CPU 控制面与真实模型分层评测、Trace 到回归的改进案例、生产 V4/V5 无人值守验收。用户授权和独立验收约束持续有效。
+
+## Progress
 
 ## 已核查
 

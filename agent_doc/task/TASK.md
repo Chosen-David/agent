@@ -2,9 +2,9 @@
 
 ## 2026-11-28
 
-- [ ] [Adaptive Harness](task_details/ADAPTIVE-HARNESS.md) 受管准入、生产宿主检查与成本对照。
+- [ ] [ADAPTIVE-HARNESS] 受管准入、生产宿主检查与成本对照。 ([详情](task_details/ADAPTIVE-HARNESS.md))
 
-- [ ] [TRAINING-ASSETS] 分级资产、跨项目登记、最长有效恢复与动态淘汰已接入，生产 Loss 研究验收进行中。([详情](task_details/TRAINING-ASSETS.md))
+- [ ] [TRAINING-ASSETS] 分级资产、跨项目登记、最长有效恢复与动态淘汰已接入，生产 Loss 研究验收进行中。 ([详情](task_details/TRAINING-ASSETS.md))
 
 ## 2026-10-26
 
@@ -1057,4 +1057,4 @@ AI-maintained concise index; implementation and evidence live in linked details.
 
 ## 2026-11-29
 
-- [ ] [MISSION-HARNESS-2] Mission 合同、跨 Session 接力、科研状态与能力评测。[进度和验收记录](task_details/MISSION-HARNESS-2.md)
+- [ ] [MISSION-HARNESS-2] Mission 合同、跨 Session 接力、科研状态与能力评测。 ([进度和验收记录](task_details/MISSION-HARNESS-2.md))

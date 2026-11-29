@@ -1,5 +1,8 @@
 # Training assets and verified recovery
 
+Task-ID: TRAINING-ASSETS
+Date: 2026-11-28
+
 ## Plan
 
 Keep the existing ResultStore evidence gate and scheduler. Bind worktrees to a shared physical root, track scientific identity separately from trajectory and run, reserve capacity at dispatch, and use references and explicit creation-time policy for retirement.
