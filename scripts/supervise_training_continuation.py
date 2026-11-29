@@ -163,7 +163,8 @@ class TrainingHost:
                         'that work. Choose retire only if progress on this endpoint requires external evidence; '
                         'in that case identify the next CPU-only decision and the evidence it needs. '
                         'Preserve open work and do not launch another job. In contract_field_refs each key has '
-                        'the exact contract value of the named field.\n'+session_input(packet))
+                        'the exact contract value of the named field. contract_list_refs maps a list field and '
+                        'zero-based position to the field containing its exact item.\n'+session_input(packet))
                 sent=True
                 identity,answer,receipt=server.run(c['model'],prompt,schema,ROOT,
                     start_fence=start_fence(self.admission.store,*self.scope,bound_revision=revision))

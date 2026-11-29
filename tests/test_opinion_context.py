@@ -111,3 +111,16 @@ class OpinionContext(unittest.TestCase):
         self.assertNotIn('summary',entries['old'])
         self.assertEqual(entries['limit']['summary'],'limit')
         self.assertEqual(entries['paired']['summary'],'paired')
+
+    def test_list_reference_roundtrips_mixed_values_and_repeated_fields(self):
+        from agent_runtime.mission_views import session_input
+        text = '保留完整验收条件'*100
+        packet = dict(contract=dict(steps=[None,text,False],same_steps=[None,text,False],goal=text))
+        compressed = json.loads(session_input(packet))
+        self.assertEqual(compressed['contract_list_refs'],{'steps':{'1':'goal'}})
+        for name, entries in compressed.pop('contract_list_refs').items():
+            for position, owner in entries.items():
+                compressed['contract'][name][int(position)] = compressed['contract'][owner]
+        for name, owner in compressed.pop('contract_field_refs').items():
+            compressed['contract'][name] = compressed['contract'][owner]
+        self.assertEqual(compressed,packet)

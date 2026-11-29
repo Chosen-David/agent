@@ -139,7 +139,7 @@ def compile_packet(snapshot, *, focus, role):
 def session_input(packet):
     """Serialize a compiled packet with exact duplicate contract fields referenced by name."""
     original = _encoded(packet)
-    if 'contract_field_refs' in packet:
+    if 'contract_field_refs' in packet or 'contract_list_refs' in packet:
         return original
     kept, references, owners = {}, {}, {}
     for name, value in packet['contract'].items():
@@ -149,11 +149,26 @@ def session_input(packet):
         else:
             owners[encoded] = name
             kept[name] = value
+    compact = dict(packet,contract=kept)
     if references:
-        compact = _encoded(dict(packet, contract=kept, contract_field_refs=references))
-        if len(compact.encode()) < len(original.encode()):
-            return compact
-    return original
+        compact['contract_field_refs'] = references
+    best = min((original,_encoded(compact)),key=lambda value:len(value.encode()))
+    list_refs = {}
+    for name, value in kept.items():
+        if not isinstance(value,list):
+            continue
+        items = list(value)
+        for position, item in enumerate(value):
+            owner = owners.get(_encoded(item))
+            if owner is not None and isinstance(item,str) and len(item.encode()) > len(owner.encode())+32:
+                list_refs.setdefault(name,{})[str(position)] = owner
+                items[position] = None
+        if name in list_refs:
+            kept[name] = items
+    if list_refs:
+        compact['contract_list_refs'] = list_refs
+        best = min((best,_encoded(compact)),key=lambda value:len(value.encode()))
+    return best
 
 
 def evidence_index(packet):
