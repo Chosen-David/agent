@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
+import subprocess
 import sqlite3
 import sys
 
@@ -90,6 +92,43 @@ def status(ledger, project, request_id):
         return result
 
 
+def release_readiness(ledger, project, request_id, checkout, remote, ref):
+    """Check the accepted project's exact release ref without starting its successor."""
+    from .mission_outcomes import current, decision_history
+    request = status(ledger,project,request_id)
+    required = {'acceptance_passed','accepted_revision_remote_push_verified'}
+    if request.get('mode') != 'AFTER' or set(request['all_of']) != required:
+        raise ValueError('request does not specify the accepted release milestones')
+    result = dict(request,release_ready=False)
+    scope = project,request['predecessor']
+    def acceptance():
+        with closing(sqlite3.connect(Path(ledger).resolve(strict=True).as_uri()+'?mode=ro',uri=True)) as db:
+            db.execute('BEGIN')
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='mission_contract_versions'").fetchone():
+                return None
+            revision = db.execute('SELECT max(revision) FROM mission_contract_versions WHERE project=? AND mission=?',
+                                  scope).fetchone()[0]
+            if revision is None or current(db,scope,revision)['status'] != 'ACHIEVED':
+                return None
+            return decision_history(db,scope)[-1]
+    accepted = acceptance()
+    if not accepted or not accepted['verified_digest']:
+        return dict(result,waiting_for='acceptance_passed')
+    release = accepted['report'].get('release',{})
+    if (not isinstance(release,dict) or release.get('ref') != ref or release.get('remote') != remote
+            or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}',str(release.get('commit','')))
+            or not ref.startswith('refs/heads/')):
+        return dict(result,waiting_for='accepted_release_binding')
+    output = subprocess.check_output(['git','-C',str(checkout),'ls-remote','--refs','--',remote,ref],
+                                     text=True,timeout=45)
+    if output.splitlines() != [release['commit']+'\t'+ref]:
+        return dict(result,waiting_for='accepted_revision_remote_push_verified')
+    if acceptance() != accepted:
+        return dict(result,waiting_for='current_acceptance')
+    return dict(result,release_ready=True,accepted_commit=release['commit'],
+                acceptance_digest=accepted['verified_digest'])
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ledger',type=Path)
@@ -97,8 +136,12 @@ if __name__=='__main__':
     parser.add_argument('request_id',help='stable delivery ID; retries reuse it')
     parser.add_argument('--source',default='local-cli')
     parser.add_argument('--status',action='store_true',help='read one receipt and dependencies without submission')
+    parser.add_argument('--check-release',nargs=3,metavar=('CHECKOUT','REMOTE','REF'),
+                        help='inspect acceptance and remote release evidence without consuming the request')
     args=parser.parse_args()
-    if args.status:
+    if args.check_release:
+        result=release_readiness(args.ledger,args.project,args.request_id,*args.check_release)
+    elif args.status:
         result=status(args.ledger,args.project,args.request_id)
     else:
         result=receive(Store(args.ledger),args.project,args.request_id,sys.stdin.read(),args.source)

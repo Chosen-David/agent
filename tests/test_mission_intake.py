@@ -28,3 +28,32 @@ class Intake(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 status(path.parent/'missing','p','one')
             self.assertFalse((path.parent/'missing').exists())
+
+    def test_release_readiness_requires_current_verified_acceptance_and_matching_ref(self):
+        import json
+        from unittest.mock import patch
+        from agent_runtime.mission_intake import release_readiness
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'ledger'
+            store=Store(path)
+            request=receive(store,'p','one','验收并推送后继续','host')
+            defer_after(store,'p','one',request['sha256'],'next','prior',
+                        ['acceptance_passed','accepted_revision_remote_push_verified'])
+            ref='refs/heads/candidate'
+            def check():
+                return release_readiness(path,'p','one',tmp,'origin',ref)
+            with patch('agent_runtime.mission_intake.subprocess.check_output') as remote:
+                self.assertFalse(check()['release_ready'])
+                remote.assert_not_called()
+                with store.transaction() as db:
+                    from agent_runtime.mission_outcomes import migrate
+                    migrate(db)
+                    db.execute('CREATE TABLE IF NOT EXISTS mission_contract_versions(project,mission,revision)')
+                    db.execute("INSERT INTO mission_contract_versions(project,mission,revision) VALUES('p','prior',1)")
+                    body=json.dumps(dict(release=dict(commit='a'*40,remote='origin',ref=ref)))
+                    db.execute("INSERT INTO mission_outcomes VALUES('p','prior',1,1,0,'ACHIEVED','accepted',?,?)",
+                               (body,'digest'))
+                remote.return_value='b'*40+'\t'+ref+'\n'
+                self.assertFalse(check()['release_ready'])
+                remote.return_value='a'*40+'\t'+ref+'\n'
+                self.assertTrue(check()['release_ready'])
