@@ -216,3 +216,22 @@ class MissionGraphTests(unittest.TestCase):
         with self.assertRaises(MissionStartDenied):
             server.call('turn/start',{},start_fence=start_fence(g.store,'p','m'))
         self.assertEqual(len(sent),1)
+
+    def test_scoped_evidence_retrieval_pins_snapshot_and_shows_counterevidence(self):
+        from agent_runtime.mission_views import compile_packet,evidence_index,retrieve_nodes
+        g=self.graph
+        g.append('q','question','research question',links={},basis=(1,0))
+        g.append('h','hypothesis','proposed hypothesis',links={'addresses':['q']},basis=(1,1))
+        g.append('e','experiment','evaluation',links={'tests':['h']},basis=(1,2))
+        g.append('r','evidence','counterexample',links={'observed_in':['e'],'contradicts':['h']},
+                 source='registry:result',basis=(1,3))
+        g.append('x','question','unrelated',links={},basis=(1,4))
+        packet=compile_packet(g.snapshot(),focus=['h'],role='critic')
+        idx=evidence_index(packet)
+        self.assertEqual(next(n['summary'] for n in idx['catalog'] if n['id']=='r'),'counterexample')
+        found=retrieve_nodes(packet,['r','r'],state_sha256=idx['state_sha256'])
+        self.assertEqual([n['id'] for n in found['nodes']],['r'])
+        with self.assertRaisesRegex(ValueError,'unknown'):
+            retrieve_nodes(packet,['x'],state_sha256=idx['state_sha256'])
+        with self.assertRaisesRegex(ValueError,'digest'):
+            retrieve_nodes(packet,['r'],state_sha256='old')
