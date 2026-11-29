@@ -31,3 +31,26 @@ class RecoveryReportTests(unittest.TestCase):
             (root/'answer.json').write_text(json.dumps(receipt('two',20,3)))
             with self.assertRaisesRegex(ValueError,'reset'):
                 collect(root)
+
+
+class ReservationCalibration(unittest.TestCase):
+    def test_only_settled_matching_observations_raise_next_reservation(self):
+        from agent_runtime.core import Store
+        from agent_runtime.research_workers import Admission
+        from scripts.benchmark_context_recovery import repeated_call_reservation
+        import tempfile
+        from pathlib import Path
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            store=Store(Path(tmp)/'ledger')
+            Admission(store)
+            with store.transaction() as db:
+                for i,(mission,condition,used,released) in enumerate([
+                        ('m','same',28834,1),('m','same',27206,1),('other','same',80000,1),
+                        ('m','different',90000,1),('m','same',100000,0)]):
+                    db.execute("""INSERT INTO agent_claims(identity,project,mission,cycle,binding,
+                        reserved,used,released,outcome) VALUES(?,?,?,?,?,?,?,?,?)""",
+                        (str(i),'p',mission,'cycle',json.dumps({'benchmark_condition':condition}),
+                         22000,used,released,'released'))
+            self.assertEqual(repeated_call_reservation(store,'p','m','same'),28834)
+            self.assertEqual(repeated_call_reservation(store,'p','m','unseen'),22000)

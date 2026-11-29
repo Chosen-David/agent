@@ -27,6 +27,16 @@ ANSWER=schema(dict(run_id='string',registry_status='string',batches='integer',ma
                    mean_action_contrast='number',training_gain_established='boolean',launch_duplicate='boolean'))
 
 
+def repeated_call_reservation(store, project, mission, condition, initial=22000):
+    """Use the largest settled usage for the exact benchmark condition as a floor."""
+    with store.transaction() as db:
+        row = db.execute("""SELECT max(used) FROM agent_claims
+            WHERE project=? AND mission=? AND released=1 AND outcome='released'
+            AND json_extract(binding,'$.benchmark_condition')=?""",
+            (project,mission,condition)).fetchone()
+    return max(initial,row[0] or 0)
+
+
 def main(inputs, output, arm):
     output=output.resolve()
     if not output.is_relative_to(ROOT):
@@ -47,8 +57,13 @@ def main(inputs, output, arm):
         identity=sha([str(output),stage])
         worker=dict(identity=identity,task='context '+stage,branch=git(ROOT,'symbolic-ref','--short','HEAD'),
                     worktree=str(ROOT),output=str(output))
+        reservation = 22000
+        if not continuing:
+            condition = sha([model,profile['command'],stage,prompt,shape,'low','fresh-thread'])
+            worker['benchmark_condition'] = condition
+            reservation = repeated_call_reservation(admission.store,project,mission,condition)
         if not admission.reserve(worker,parent=None,project=project,cycle=output.name,mission=mission,
-                                 tokens=22000,budget=None,final_reserve=0):
+                                 tokens=reservation,budget=None,final_reserve=0):
             raise RuntimeError('existing invocation requires reconciliation')
         sent=False
         try:
@@ -60,7 +75,7 @@ def main(inputs, output, arm):
                     _,result,receipt=server.continue_readonly(prompt,shape,effort='low',start_fence=fence)
                 else:
                     _,result,receipt=server.run(model,prompt,shape,ROOT,effort='low',start_fence=fence)
-            record=dict(stage=stage,receipt=receipt,prompt_sha256=sha(prompt),output=result)
+            record=dict(stage=stage,reserved_tokens=reservation,receipt=receipt,prompt_sha256=sha(prompt),output=result)
             (output/(stage+'.json')).write_text(json.dumps(record,indent=2))
             thread=receipt['identity']['context_id']
             total=receipt['usage']['total']
