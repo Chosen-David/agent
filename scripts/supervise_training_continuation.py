@@ -461,24 +461,28 @@ class TrainingHost:
             if not source_path.exists():
                 return 'waiting-for-source'
             source = read(source_path)['native']['identity']['context_id']
-            with self.admission.store.transaction() as db:
+            with read_transaction(self.admission.store.path) as db:
                 existing = db.execute('SELECT intent FROM mission_continuations WHERE project=? AND mission=? AND source=?',
                                       (*self.scope,source)).fetchone()
             if existing is None:
                 return 'waiting-for-source'
             binding = dict(source=source,intent=existing['intent'])
         key = binding['intent']
-        with self.admission.store.transaction() as db:
+        with read_transaction(self.admission.store.path) as db:
             row = db.execute("""SELECT source,session,contract,state,receipt,supervisor
                 FROM mission_continuations WHERE project=? AND mission=? AND intent=?""",
                 (*self.scope,key)).fetchone()
-        if row is None or row['source'] != binding['source'] or row['supervisor'] != self.c['supervisor']:
+        if row is None or row['source'] != binding['source']:
             raise SuccessorReconciliationError('continuation owner or source differs')
-        if row['state'] != 'consumed':
-            return 'waiting-for-original-receipt'
         contract = json.loads(row['contract'])
         if self.attempt_ref['claim'] not in contract['external_jobs']:
             raise SuccessorReconciliationError('continuation references another external job')
+        if row['state'] == 'prepared' and row['supervisor'] is None:
+            return 'waiting-for-original-receipt'
+        if row['supervisor'] != self.c['supervisor']:
+            raise SuccessorReconciliationError('continuation owner or source differs')
+        if row['state'] != 'consumed':
+            return 'waiting-for-original-receipt'
         response = json.loads(row['receipt'])
         if not self.verify_successor_delivery(key,row['session'],contract,response):
             raise SuccessorReconciliationError('historical successor receipt failed verification')

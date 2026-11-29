@@ -109,6 +109,14 @@ class SourceRecovery(unittest.TestCase):
             self.assertEqual(host.reconcile_retired_followup(),'waiting-for-original-receipt')
             host.verify_successor_delivery.assert_not_called()
             with host.admission.store.transaction() as db:
+                db.execute("UPDATE mission_continuations SET state='prepared',supervisor=NULL")
+            self.assertEqual(host.reconcile_retired_followup(),'waiting-for-original-receipt')
+            with host.admission.store.transaction() as db:
+                db.execute("UPDATE mission_continuations SET supervisor='other',state='armed'")
+            with self.assertRaisesRegex(SuccessorReconciliationError,'owner'):
+                host.reconcile_retired_followup()
+            with host.admission.store.transaction() as db:
+                db.execute("UPDATE mission_continuations SET supervisor='supervisor'")
                 db.execute("UPDATE mission_continuations SET state='consumed',session='s',receipt='{}'")
             self.assertEqual(host.reconcile_retired_followup(),'consumed')
             host.verify_successor_delivery.assert_called_once_with('key','s',{'external_jobs':['job']},{})
