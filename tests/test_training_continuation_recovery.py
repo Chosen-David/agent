@@ -463,10 +463,18 @@ class SourceRecovery(unittest.TestCase):
             host.registered_intent = Mock(return_value='original')
             host.outbox = Mock()
             host.outbox.advance.return_value = 'armed'
-            host.review_retry_at = 12
+            host.review_retry_at = 9.5
             now = [9]
             def sleep(seconds):
-                self.assertEqual(seconds,1)
+                heartbeat = json.loads((host.folder/'service.json').read_bytes())
+                self.assertEqual(heartbeat['state'], 'armed')
+                if now[0] < 9.5:
+                    self.assertEqual(heartbeat['wait_reason'], 'critic-rate-limited')
+                    self.assertEqual(heartbeat['review_retry_at'], 9.5)
+                else:
+                    self.assertNotIn('wait_reason', heartbeat)
+                    self.assertNotIn('review_retry_at', heartbeat)
+                self.assertEqual(seconds, 0.5)
                 now[0] += seconds
             with patch('scripts.supervise_training_continuation.time.time',side_effect=lambda:now[0]), patch(
                     'scripts.supervise_training_continuation.time.sleep',side_effect=sleep):
@@ -474,7 +482,7 @@ class SourceRecovery(unittest.TestCase):
                     host.serve()
             status = json.loads((host.folder/'service.json').read_bytes())
             self.assertEqual((status['state'],status['intent'],status['review_retry_at']),
-                             ('observation-expired','original',12))
+                             ('observation-expired','original',9.5))
             host.outbox.consume.assert_not_called()
 
     def test_failed_training_persists_status_without_dispatch_or_critic(self):

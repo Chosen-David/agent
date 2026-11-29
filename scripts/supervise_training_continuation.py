@@ -610,8 +610,12 @@ class TrainingHost:
                         status['followup'] = result['followup']
                         atomic_json(self.folder/'service.json',status)
                     return
-            atomic_json(self.folder/'service.json',status)
             interval = 1 if status['state']=='waiting-for-source' else self.c['poll_seconds']
+            now = time.time()
+            if status['state'] == 'armed' and self.review_retry_at > now:
+                status.update(wait_reason='critic-rate-limited', review_retry_at=self.review_retry_at)
+                interval = min(interval, self.review_retry_at - now)
+            atomic_json(self.folder/'service.json',status)
             time.sleep(min(interval,max(0,deadline-time.time())))
         # Expiry ends this observer's responsibility. Preserve the continuation
         # for reconciliation and replace the obsolete live heartbeat on disk.
