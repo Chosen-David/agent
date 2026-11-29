@@ -184,5 +184,8 @@ class Intake(unittest.TestCase):
                 db.execute("INSERT INTO mission_contract_versions VALUES('project','prior',2)")
             replay=defer_after(*binding)
             self.assertEqual((replay['state'],replay['recorded_state']),('WAITING_DEPENDENCY','READY'))
+            redelivery=receive(store,'project','request','验收和推送都成功后执行','host')
+            self.assertEqual(redelivery,replay)
+            self.assertNotIn('prompt',redelivery)
             with store.transaction() as db:
                 self.assertEqual(db.execute('SELECT count(*) FROM mission_release_dispatch').fetchone()[0],1)

@@ -35,7 +35,7 @@ def receive(store, project, request_id, prompt, source):
                            (project,request_id)).fetchone()
         if (prior['sha256'],prior['source']) != (digest,source):
             raise ValueError('delivery identity already bound to another request')
-        return dict(project=project,request_id=request_id,state=prior['state'],sha256=digest)
+    return status(store.path,project,request_id)
 
 
 def defer_after(store, project, request_id, digest, mission, predecessor, milestones):
