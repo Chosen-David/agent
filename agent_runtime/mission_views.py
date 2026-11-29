@@ -19,6 +19,11 @@ def compile_views(snapshot, *, focus, role):
         selected.update(snapshot['frontier'])
         selected.update(k for k,v in snapshot.get('experiment_observations', {}).items()
                         if v['current'] and v['recorded_status'] in ('running','claimed'))
+    # A targeted review must see pending or failed experiments even when there is
+    # no evidence node yet. Limit this expansion to the explicitly selected focus.
+    direct_focus = set(focus)
+    selected.update(item['id'] for item in nodes.values()
+                    if direct_focus.intersection(item['links'].get('tests', [])))
     # Include each focused node's provenance, and incoming evidence or decisions
     # that would invalidate a stale conclusion. Do not follow every sibling
     # experiment of a question merely because it shares a parent.
