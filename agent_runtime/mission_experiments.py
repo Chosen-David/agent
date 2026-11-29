@@ -1,0 +1,66 @@
+"""Resolve mission experiment references against the host-selected training registry.
+
+The registry owns mutable process and exit state. The graph retains immutable
+attempt identities. Archived attempts never acquire a replacement's live status.
+"""
+from contextlib import closing, contextmanager
+import json
+from pathlib import Path
+import sqlite3
+
+from .experiment_catalog import fingerprint
+
+
+@contextmanager
+def _read_registry(database):
+    uri = Path(database).resolve(strict=True).as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute('BEGIN')
+        yield db
+
+
+def read_attempt(database, claim, owner):
+    with _read_registry(database) as db:
+        return _resolve(db, claim, owner)
+
+
+def _resolve(db, claim, owner):
+    row = db.execute('SELECT * FROM training_claims WHERE claim=?', (claim,)).fetchone()
+    if row is None:
+        raise KeyError('training claim absent')
+    current = row['owner'] == owner
+    if not current:
+        rows = db.execute("""SELECT previous FROM training_attempt_history WHERE claim=?
+            AND json_extract(previous,'$.owner')=? LIMIT 2""", (claim,owner)).fetchall()
+        if len(rows) != 1:
+            raise ValueError('historical owner missing or ambiguous')
+        row = json.loads(rows[0][0])
+    if (row['claim'],row['owner']) != (claim,owner):
+        raise ValueError('attempt identity differs from registry key')
+    request = json.loads(row['request'])
+    ref = dict(type='training-attempt/v1',claim=claim,owner=owner,run_id=request['run_id'],
+               request_sha256=fingerprint(request))
+    return dict(reference=ref,current=current,recorded_status=row['status'],returncode=row['rc'],
+                host=row['host'],pid=row['pid'],child=row['child'],heartbeat=row['heartbeat'])
+
+
+def bind_experiment(graph, database, *, node, summary, tests, basis, claim, owner):
+    attempt = read_attempt(database,claim,owner)
+    return graph.append(node,'experiment',summary,links={'tests':tests},basis=basis,
+                        source=attempt['reference'])
+
+
+def reconcile(snapshot, database):
+    """Resolve only pinned references; any changed request invalidates the view."""
+    observations = {}
+    with _read_registry(database) as db:
+        for node in snapshot['nodes']:
+            ref = node['source']
+            if node['kind'] != 'experiment' or not isinstance(ref,dict) or ref.get('type') != 'training-attempt/v1':
+                continue
+            observed = _resolve(db,ref['claim'],ref['owner'])
+            if observed['reference'] != ref:
+                raise ValueError('training attempt no longer matches pinned request')
+            observations[node['id']] = observed
+    return observations

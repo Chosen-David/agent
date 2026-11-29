@@ -17,6 +17,8 @@ def compile_views(snapshot, *, focus, role):
     selected = set(focus)
     if role == 'primary':
         selected.update(snapshot['frontier'])
+        selected.update(k for k,v in snapshot.get('experiment_observations', {}).items()
+                        if v['current'] and v['recorded_status'] in ('running','claimed'))
     # Include each focused node's provenance, and incoming evidence or decisions
     # that would invalidate a stale conclusion. Do not follow every sibling
     # experiment of a question merely because it shares a parent.
@@ -39,6 +41,9 @@ def compile_views(snapshot, *, focus, role):
     packet = dict(identity, role=role, contract=snapshot['contract'], focus=list(focus),
                   frontier=snapshot['frontier'], prior_contract_decisions=snapshot['prior_contract_decisions'],
                   nodes=[n for k, n in nodes.items() if k in selected])
+    experiments = snapshot.get('experiment_observations', {})
+    if experiments:
+        packet['experiment_observations'] = {k:v for k,v in experiments.items() if k in selected}
     def escape(value):
         return html.escape(str(value), quote=True)
     def details(title, body):
@@ -47,8 +52,13 @@ def compile_views(snapshot, *, focus, role):
     articles = []
     for n in nodes.values():
         refs = ' · '.join(f'{escape(r)} → {escape(t)}' for r, targets in n['links'].items() for t in targets)
+        observation = experiments.get(n['id'])
+        status = ''
+        if observation:
+            scope = 'Current attempt' if observation['current'] else 'Archived attempt'
+            status = f"<p>{scope} · {escape(observation['recorded_status'])} · rc {escape(observation['returncode'])}</p>"
         articles.append(details(f"{n['kind']} · {n['id']}", f"<p>{escape(n['summary'])}</p><p>{refs}</p>"
-                                f"<p>{escape(n['source'] or '')} {escape(n['action'] or '')}</p>"))
+                                f"{status}<p>{escape(n['source'] or '')} {escape(n['action'] or '')}</p>"))
     title = escape(snapshot['mission'])
     document = f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
@@ -75,6 +85,7 @@ def main():
     parser.add_argument('project')
     parser.add_argument('mission')
     parser.add_argument('--role', required=True, choices=('primary', 'executor', 'critic'))
+    parser.add_argument('--training-registry', type=Path)
     parser.add_argument('--focus', action='append', default=[])
     parser.add_argument('--format', choices=('packet', 'html', 'both'), default='packet')
     args = parser.parse_args()
@@ -82,6 +93,9 @@ def main():
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.execute('BEGIN')
         snapshot = MissionGraph(None, args.project, args.mission).read_snapshot(db)
+    if args.training_registry:
+        from .mission_experiments import reconcile
+        snapshot['experiment_observations'] = reconcile(snapshot, args.training_registry)
     packet, document = compile_views(snapshot, focus=args.focus, role=args.role)
     if args.format == 'html':
         print(document)
