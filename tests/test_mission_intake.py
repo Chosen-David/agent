@@ -70,6 +70,7 @@ class Intake(unittest.TestCase):
                 remote.side_effect=amend
                 self.assertFalse(release_readiness(path,'p','one',tmp,'origin',ref,enqueue=True)['release_ready'])
                 summary=status(path,'p','one')
+                self.assertEqual((summary['predecessor_status'],summary['predecessor_contract_revision']),('IN_PROGRESS',2))
                 self.assertEqual((summary['state'],summary['recorded_state']),('WAITING_DEPENDENCY','READY'))
 
                 with store.transaction() as db:

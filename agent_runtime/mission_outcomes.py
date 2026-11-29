@@ -44,13 +44,14 @@ def current(db, scope, contract_revision):
     return dict(revision=0,status='IN_PROGRESS',event=None)
 
 
-def decision_history(db, scope):
+def decision_history(db, scope, *, latest_only=False):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mission_outcomes'").fetchone():
         return []
     columns={r[1] for r in db.execute('PRAGMA table_info(mission_outcomes)')}
     digest='verified_digest' if 'verified_digest' in columns else 'NULL'
+    order = 'DESC LIMIT 1' if latest_only else 'ASC'
     rows=db.execute(f'''SELECT revision,contract_revision,graph_revision,event,status,body,{digest}
-                        FROM mission_outcomes WHERE project=? AND mission=? ORDER BY revision''',scope)
+                        FROM mission_outcomes WHERE project=? AND mission=? ORDER BY revision {order}''',scope)
     return [dict(revision=r,contract_revision=c,graph_revision=g,event=e,status=s,report=json.loads(b),
                  verified_digest=d) for r,c,g,e,s,b,d in rows]
 
