@@ -71,10 +71,10 @@ class ResearchWatchdog:
                 if role == 'critic':
                     recent = [row[0] for row in db.execute("""SELECT at FROM research_dispatch
                         WHERE project=? AND role='critic' AND at>? ORDER BY at DESC LIMIT ?""",
-                        (project,now-86400,self.daily_limit))]
+                        (project,now-max(86400,self.cooldown),self.daily_limit))]
                     bounds = {}
                     if recent:
-                        bounds['cooldown'] = recent[0] + min(86400,self.cooldown)
+                        bounds['cooldown'] = recent[0] + self.cooldown
                     if len(recent) == self.daily_limit:
                         bounds['rolling_daily_limit'] = recent[-1] + 86400
                     if bounds and max(bounds.values()) > now:

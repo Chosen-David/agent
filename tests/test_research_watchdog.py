@@ -54,6 +54,25 @@ class LivenessTests(unittest.TestCase):
             now[0]=wait['retry_at']
             self.assertEqual(observe('c'),'dispatched')
 
+    def test_restart_preserves_cooldown_longer_than_rolling_day(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder)/'db')
+            calls = []
+            def dispatch(role, key, sample):
+                calls.append(key)
+                return dict(incident=key, execution_id=key)
+            def observe(now, evidence):
+                sample = dict(event='completion_claim', active_consumer=False, goal_state='unfinished',
+                              external_block=False, evidence_sha256=evidence*64)
+                watch = ResearchWatchdog(store, clock=lambda:now, cooldown=172800, daily_limit=1)
+                return watch.observe(folder, sample, detailed_wait=True, dispatch=dispatch)
+            self.assertEqual(observe(100, 'a'), 'dispatched')
+            wait = observe(86501, 'b')
+            self.assertEqual(wait['constraints'], {'cooldown':172900})
+            self.assertEqual(wait['retry_at'], 172900)
+            self.assertEqual(observe(172900, 'b'), 'dispatched')
+            self.assertEqual(len(calls), 2)
+
     def test_ambiguous_submission_recovers_original_execution(self):
         with tempfile.TemporaryDirectory() as folder:
             watch=ResearchWatchdog(Store(Path(folder)/'db'))
