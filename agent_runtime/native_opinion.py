@@ -158,20 +158,32 @@ class NativeOpinionConsumer:
         if row is None:
             return None
         native = json.loads(row['native'])
-        self.admission.settle('opinion-'+key,native['usage']['total']['totalTokens'],outcome='released')
+        # A completed native turn can omit its optional usage notification.
+        # Unknown usage keeps the reservation in historical budget accounting.
+        usage = native.get('usage')
+        total = usage.get('total') if isinstance(usage,dict) else None
+        used = total.get('totalTokens') if isinstance(total,dict) else None
+        self.admission.settle('opinion-'+key,used,outcome='released')
         return json.loads(row['response'])
 
     def verify_opinion_consumption(self,key,spec,opinion,response):
         row = self._receipt(key)
-        if row is None or json.loads(row['response']) != response:
+        if not isinstance(response,dict) or row is None or json.loads(row['response']) != response:
             return False
         native = json.loads(row['native'])
         packet = self._packet(spec,opinion)
+        if set(response) != set(SCHEMA['required']) | {'intent','mission','consumer_session'}:
+            return False
+        if response['disposition'] not in SCHEMA['properties']['disposition']['enum']:
+            return False
+        citations = response['evidence']
+        if not isinstance(citations,list) or not citations or not all(
+                isinstance(key,str) and key in packet['evidence'] for key in citations):
+            return False
         reply = {k:response[k] for k in SCHEMA['required']}
         return (all(isinstance(reply[field], str) and reply[field].strip()
                     for field in ('reason', 'next_task'))
                 and response['intent']==key and response['mission']==self.mission
                 and native['identity']['context_id']==response['consumer_session']
                 and native['status']=='completed' and native['tools']==[]
-                and native['response_sha256']==sha(reply) and row['packet_sha256']==sha(packet)
-                and bool(response['evidence']) and set(response['evidence'])<=packet['evidence'].keys())
+                and native['response_sha256']==sha(reply) and row['packet_sha256']==sha(packet))

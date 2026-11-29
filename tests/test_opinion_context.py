@@ -73,3 +73,31 @@ class OpinionContext(unittest.TestCase):
             consumer._receipt = lambda key: row
             with self.subTest(task=task, reason=reason, mission=mission, intent=intent):
                 self.assertEqual(consumer.verify_opinion_consumption('k', spec, 'critic', response), valid)
+
+    def test_receipt_recovery_preserves_unknown_model_usage(self):
+        from unittest.mock import Mock
+        from agent_runtime.native_opinion import NativeOpinionConsumer
+        consumer = NativeOpinionConsumer.__new__(NativeOpinionConsumer)
+        consumer.mission = 'm'
+        consumer.admission = Mock()
+        for usage, expected in [(None,None), ({'total':{}},None), ({'total':{'totalTokens':8}},8)]:
+            consumer._receipt = lambda _: dict(native=json.dumps(dict(usage=usage)),response='{"intent":"k"}')
+            self.assertEqual(consumer.lookup_opinion_consumption('k',{'opinion_mission':'m'}),{'intent':'k'})
+            consumer.admission.settle.assert_called_with('opinion-k',expected,outcome='released')
+
+    def test_bound_digest_does_not_excuse_invalid_successor_reply(self):
+        from agent_runtime.native_opinion import NativeOpinionConsumer
+        from agent_runtime.plan_review import sha
+        consumer = NativeOpinionConsumer.__new__(NativeOpinionConsumer)
+        consumer.mission = 'm'
+        consumer.load_evidence = lambda _: {'x':1}
+        spec = {'opinion_mission':'m'}
+        for change in ({'disposition':'finished'},{'evidence':{'x':1}},{'evidence':'x'},
+                       {'evidence':[{}]},{'unexpected':True}):
+            reply = dict(disposition='adapt',evidence=['x'],next_task='measure',reason='check')
+            reply.update(change)
+            response = dict(reply,mission='m',intent='k',consumer_session='s')
+            native = dict(identity={'context_id':'s'},status='completed',tools=[],response_sha256=sha(reply))
+            consumer._receipt = lambda _: dict(response=json.dumps(response),native=json.dumps(native),
+                                               packet_sha256=sha(consumer._packet(spec,'critic')))
+            self.assertFalse(consumer.verify_opinion_consumption('k',spec,'critic',response))
