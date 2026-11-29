@@ -137,6 +137,22 @@ class ResearchHandoff:
                 outcomes[task] = self._consume_opinion(spec,opinion,host) if verified is True else 'stale-opinion'
         return outcomes
 
+    def record_verified_followup(self, key, mission, review, response):
+        """Register an authenticated host decision before acknowledging delivery."""
+        with self.db:
+            self._record_followup(key, mission, review, response)
+
+    def _record_followup(self, key, mission, review, response):
+        fields = (key, mission, review, response['next_task'],
+                  json.dumps(response['evidence']), response['disposition'])
+        cursor = self.db.execute("""INSERT INTO research_followup_tasks
+            VALUES(?,?,?,?,?,?,'proposed') ON CONFLICT(task) DO NOTHING""", fields)
+        if not cursor.rowcount:
+            existing = self.db.execute("""SELECT task,mission,review,instruction,evidence,disposition
+                FROM research_followup_tasks WHERE task=?""", (key,)).fetchone()
+            if tuple(existing) != fields:
+                raise ValueError('follow-up identity already bound to another decision')
+
     def advance_followup(self, task, host):
         """Schedule a verified proposal through an explicitly authorized host adapter.
 
@@ -278,9 +294,7 @@ class ResearchHandoff:
                             (encoded,task,key))
             # A durable proposed task preserves the consumer's decision even when
             # the primary exits immediately. Scheduling has its own authorization.
-            self.db.execute('INSERT INTO research_followup_tasks VALUES(?,?,?,?,?,?,?)',
-                            (key,spec['opinion_mission'],task,response['next_task'],
-                             json.dumps(response['evidence']),response['disposition'],'proposed'))
+            self._record_followup(key,spec['opinion_mission'],task,response)
             self._event(task,'opinion-consumed',key)
         return 'opinion-consumed'
 

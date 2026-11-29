@@ -23,6 +23,7 @@ from agent_runtime.mission_state import MissionGraph
 from agent_runtime.mission_views import compile_packet, read_view_snapshot, session_input
 from agent_runtime.native_opinion import NativeOpinionConsumer
 from agent_runtime.plan_review import sha
+from agent_runtime.research_handoff import ResearchHandoff
 from agent_runtime.research_workers import Admission,git,run_endpoint_review
 from agent_runtime.research_watchdog import ResearchWatchdog
 from agent_runtime.resource_governor import record_contract
@@ -242,6 +243,9 @@ class TrainingHost:
             return self.consumer.pending_endpoint(key)
         if not self.consumer.verify_opinion_consumption(key,spec,opinion,response):
             raise SuccessorReconciliationError('standalone successor receipt failed verification')
+        handoff = ResearchHandoff(self.c['catalog'])
+        with closing(handoff.db):
+            handoff.record_verified_followup(key,self.scope[1],'endpoint:'+key,response)
         atomic_json(self.folder/'endpoint-consumption.json',dict(key=key,response=response,
                     contract_revision=revision,attempt=self.attempt_ref))
         return 'consumed'

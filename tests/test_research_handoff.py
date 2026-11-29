@@ -21,6 +21,19 @@ class HandoffIntegration(unittest.TestCase):
         self.h.submit(self.s)
         self.receipt=dict(decision='passed',reason='controlled human review of fixture')
         self.launch=self.root/'launched'
+    def test_endpoint_delivery_replay_preserves_execution_state_and_identity(self):
+        reply = dict(next_task='compare the paired outcomes', evidence=['paired'], disposition='adapt')
+        self.h.record_verified_followup('key','mission','endpoint:key',reply)
+        with self.h.db:
+            self.h.db.execute("UPDATE research_followup_tasks SET state='dispatched' WHERE task='key'")
+        reopened = ResearchHandoff(self.h.path)
+        self.addCleanup(reopened.db.close)
+        reopened.record_verified_followup('key','mission','endpoint:key',reply)
+        with self.assertRaisesRegex(ValueError, 'already bound'):
+            reopened.record_verified_followup('key','mission','endpoint:key',dict(reply,next_task='different'))
+        rows = reopened.db.execute('SELECT instruction,state FROM research_followup_tasks').fetchall()
+        self.assertEqual([tuple(row) for row in rows], [(reply['next_task'],'dispatched')])
+
     def valid(self,s,r):return r==self.receipt
     def human(self,s,answer):
         if answer!='trusted human input':raise ValueError('untrusted')
