@@ -43,6 +43,40 @@ class HandoffIntegration(unittest.TestCase):
         rows = reopened.db.execute('SELECT instruction,state FROM research_followup_tasks').fetchall()
         self.assertEqual([tuple(row) for row in rows], [(reply['next_task'],'dispatched')])
 
+    def test_two_processes_register_one_native_followup(self):
+        subprocess_code = """
+import sys
+from pathlib import Path
+from agent_runtime.research_handoff import ResearchHandoff
+catalog = ResearchHandoff(Path(sys.argv[1]))
+print('ready',flush=True)
+sys.stdin.readline()
+catalog.record_verified_followup('same','mission','endpoint:same',
+    dict(next_task='analyze',evidence=['raw'],disposition='adapt'),
+    contract=dict(project='p',revision=1,approval='ticket',contract_sha256='a'*64))
+catalog.db.close()
+"""
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            workers = [stack.enter_context(subprocess.Popen(
+                [sys.executable,'-c',subprocess_code,str(self.h.path)],stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,text=True)) for _ in range(2)]
+            try:
+                for worker in workers:
+                    self.assertEqual(worker.stdout.readline().strip(),'ready')
+                for worker in workers:
+                    worker.stdin.write('go\n')
+                    worker.stdin.flush()
+                for worker in workers:
+                    self.assertEqual(worker.wait(timeout=15),0)
+            finally:
+                for worker in workers:
+                    if worker.poll() is None:
+                        worker.kill()
+        row = self.h.db.execute("""SELECT f.state,c.revision FROM research_followup_tasks f
+            JOIN research_followup_contracts c USING(task) WHERE f.task='same'""").fetchall()
+        self.assertEqual([tuple(r) for r in row],[('proposed',1)])
+
     def valid(self,s,r):return r==self.receipt
     def human(self,s,answer):
         if answer!='trusted human input':raise ValueError('untrusted')
