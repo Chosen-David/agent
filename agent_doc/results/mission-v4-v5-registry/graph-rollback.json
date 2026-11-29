@@ -48,5 +48,42 @@
   ],
   "reproducer": "scripts/benchmark_graph_rollback.py",
   "reproducer_sha256": "e9840c4650ac37532e9f8415104bc91444073a4078af7b84995943cc2256d411",
-  "verification": "Independent reviewer checked both import resolutions, production at revision 41, copy at 44, original graph and contract equality, integrity_check and foreign_key_check. Second replay explicitly checked imports and produced identical four observations."
+  "verification": "Independent reviewer checked both import resolutions, production at revision 41, copy at 44, original graph and contract equality, integrity_check and foreign_key_check. Second replay explicitly checked imports and produced identical four observations.",
+  "resource_preservation_replay": {
+    "baseline": "92b4eaf8d7517b8c234fd18c1d79234422199615",
+    "candidate": "705070f9afc56ef10b4065154714f51eab72d58f",
+    "read_revisions": [
+      [
+        1,
+        41
+      ],
+      [
+        1,
+        42
+      ],
+      [
+        1,
+        43
+      ],
+      [
+        1,
+        44
+      ]
+    ],
+    "tables_equal_to_preopen_backup_at_every_stage": {
+      "agent_claims": {
+        "rows": 57,
+        "sha256": "fb89cf1da69c63bb31879e299cceb4a30f40827d058f2f32c636747236253c09"
+      },
+      "usage_reconciliations": {
+        "rows": 1,
+        "sha256": "a7144c7595b2809e620f8ab2f426492a3bbc2ff3c96d92d5c198bd25a25dda24"
+      },
+      "project_resource_limits": {
+        "rows": 0,
+        "sha256": "51dfd8170d2e70a968965a7be5afeb97bebac1f7356b5b7295cd99bdbe37ca3f"
+      }
+    },
+    "scope": "Existing host research ledger rows only. The project ceiling table contained zero rows. No resource allocation, settlement or job execution in this drill."
+  }
 }

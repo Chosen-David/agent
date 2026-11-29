@@ -15,6 +15,20 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def resource_snapshot(database):
+    tables = {}
+    with closing(sqlite3.connect(database.as_uri()+'?mode=ro', uri=True)) as db:
+        db.execute('BEGIN')
+        for table, key in (('agent_claims', 'identity'), ('usage_reconciliations', 'identity'),
+                           ('project_resource_limits', 'project')):
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                cursor = db.execute(f'SELECT * FROM {table} ORDER BY {key}')
+                columns = [column[0] for column in cursor.description]
+                rows = cursor.fetchall()
+                tables[table] = dict(rows=len(rows), sha256=digest([columns, rows]))
+    return tables
+
+
 def stage(tree, database, project, mission, offset, initial):
     from agent_runtime import core, mission_state, research_workers
 
@@ -47,6 +61,7 @@ def run(args):
         uri = args.ledger.resolve(strict=True).as_uri() + '?mode=ro'
         with closing(sqlite3.connect(uri, uri=True)) as source, closing(sqlite3.connect(database)) as target:
             source.backup(target)
+        resources = resource_snapshot(database)
         rows = []
         for offset, tree in enumerate((args.baseline, args.candidate, args.baseline, args.candidate)):
             tree = tree.resolve(strict=True)
@@ -57,6 +72,10 @@ def run(args):
             row = json.loads(subprocess.check_output(command, cwd=tmp, env=dict(os.environ, PYTHONPATH=str(tree))))
             if rows and any(row[key] != rows[0][key] for key in ('contract', 'original_nodes')):
                 raise ValueError('original contract or graph changed')
+            observed = resource_snapshot(database)
+            if any(observed.get(table) != value for table, value in resources.items()):
+                raise ValueError('existing resource ledger changed across checkout switch')
+            row['resource_tables'] = observed
             rows.append(row)
         return rows
 
