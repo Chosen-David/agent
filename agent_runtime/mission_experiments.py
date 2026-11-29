@@ -74,6 +74,10 @@ def registry_view(snapshot, database):
                 task = dict(row)
                 receipt = task.pop('receipt')
                 result_ref = retained_receipt(receipt)
+                if task['state'] == 'dispatched' and result_ref is None:
+                    # The catalog commits the binding before the external submit.
+                    # A lost acknowledgement and an unstarted job look identical here.
+                    task.update(state='dispatch-intent',recorded_state='dispatched')
                 if task['state'] == 'completed' and result_ref is None:
                     task.update(state='unverified', recorded_state='completed')
                 if isinstance(receipt,str):
