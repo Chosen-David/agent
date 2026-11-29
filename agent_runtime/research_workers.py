@@ -143,7 +143,7 @@ class Admission:
 
 
 def run_native_worker(admission, worker, *, codex, project, cycle, primary,
-                      budget, tokens, final_reserve, root, basis, request, objective, validate_output, reconcile_failure=None, mission=None, artifact_name=None):
+                      budget, tokens, final_reserve, root, basis, request, objective, validate_output, reconcile_failure=None, mission=None, artifact_name=None, contract_revision=None):
     """Run from the durable host, with an already admitted primary and trusted bindings."""
     from .handoff_basis import basis_context
 
@@ -152,6 +152,14 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
     if artifact_name is not None and (not isinstance(artifact_name, str) or
             Path(artifact_name).name != artifact_name or artifact_name in ('', '.', '..')):
         raise ValueError('expected an artifact filename in the worker output directory')
+    if mission is not None and contract_revision is None:
+        # Legacy callers bind the revision visible before assembling their packet.
+        with admission.store.transaction() as db:
+            contract_revision = db.execute(
+                'SELECT max(revision) FROM mission_contract_versions WHERE project=? AND mission=?',
+                (project, mission)).fetchone()[0]
+    if contract_revision is not None and (not mission or type(contract_revision) is not int or contract_revision < 1):
+        raise ValueError('positive contract revision requires a mission')
     packet = basis_context(root, basis, request)
     prompt = json.dumps({'task': worker['task'], 'objective': objective,
                          'worktree': worker['worktree'], 'output': worker['output'],
@@ -182,7 +190,7 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
     try:
         output.mkdir(parents=True, exist_ok=True)
         with event_path.open('x') as events:
-            fence = start_fence(admission.store,project,mission) if mission else nullcontext()
+            fence = start_fence(admission.store,project,mission,bound_revision=contract_revision) if mission else nullcontext()
             with fence:
                 process = subprocess.Popen(argv, stdin=subprocess.PIPE, text=True, stdout=events, cwd=tree)
     except OSError:
@@ -190,7 +198,7 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
             admission.settle(identity, 0, outcome='not_started')
         raise
     # Interruption after spawn may leave external work running. Preserve its claim.
-    record = {'pid': process.pid, 'event_path': str(event_path), 'mode': mode,
+    record = {'contract_revision': contract_revision, 'pid': process.pid, 'event_path': str(event_path), 'mode': mode,
               'boot': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
     # Keep the original PID incarnation for restart reconciliation.
     try:

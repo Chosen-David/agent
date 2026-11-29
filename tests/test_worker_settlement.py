@@ -51,6 +51,30 @@ class Settlement(unittest.TestCase):
             self.assertEqual(record['accepted_artifact'],
                 {'name':'review.json', 'sha256':hashlib.sha256(b'original').hexdigest()})
 
+    def test_amend_before_spawn_releases_slot_without_running_old_task(self):
+        from agent_runtime.core import Store
+        from agent_runtime.resource_governor import CONTRACT_FIELDS, authorize, record_contract
+        from agent_runtime.mission_outcomes import MissionStartDenied
+        from agent_runtime.research_workers import Admission
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = Store(root/'ledger')
+            Admission(store)
+            authorize(store, 'test', 'mission', 'goal-driven', 'ticket')
+            contract = dict.fromkeys(CONTRACT_FIELDS, 'ticket')
+            def revision(previous):
+                record_contract(store, 'test', 'mission', dict(contract, scope=str(previous)),
+                                expected_revision=previous, approval='approval-'+str(previous),
+                                verify_approval=lambda *args: True)
+            revision(0)
+            self.host = Mock(store=store)
+            self.host.reserve.side_effect = lambda *args, **kwargs: (revision(1) or True)
+            with patch('agent_runtime.research_workers.subprocess.Popen') as spawn:
+                with self.assertRaisesRegex(MissionStartDenied, 'stale-contract'):
+                    self.run_child(root, '/bin/true', mission='mission')
+                spawn.assert_not_called()
+            self.host.settle.assert_called_once_with('one', 0, outcome='not_started')
+
     def test_output_collision_before_process_creation(self):
         self.host = Mock()
         with tempfile.TemporaryDirectory() as tmp:
