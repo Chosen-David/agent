@@ -115,5 +115,6 @@ class MissionGraph:
                     frontier[target] = entry['action'] != 'prune'
         return dict(project=self.scope[0], mission=self.scope[1], contract=json.loads(contract),
                     outcome=mission_outcomes.current(db, self.scope, contract_revision),
+                    decision_history=mission_outcomes.decision_history(db,self.scope),
                     basis=(contract_revision, len(nodes)), nodes=nodes, prior_contract_decisions=prior_decisions,
                     frontier=[key for key, active in frontier.items() if active])

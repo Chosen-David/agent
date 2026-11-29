@@ -43,6 +43,17 @@ def current(db, scope, contract_revision):
     return dict(revision=0,status='IN_PROGRESS',event=None)
 
 
+def decision_history(db, scope):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mission_outcomes'").fetchone():
+        return []
+    columns={r[1] for r in db.execute('PRAGMA table_info(mission_outcomes)')}
+    digest='verified_digest' if 'verified_digest' in columns else 'NULL'
+    rows=db.execute(f'''SELECT revision,contract_revision,graph_revision,event,status,body,{digest}
+                        FROM mission_outcomes WHERE project=? AND mission=? ORDER BY revision''',scope)
+    return [dict(revision=r,contract_revision=c,graph_revision=g,event=e,status=s,report=json.loads(b),
+                 verified_digest=d) for r,c,g,e,s,b,d in rows]
+
+
 def dispatch_gate(db, scope, *, bound_revision=None):
     version = db.execute("""SELECT max(revision) FROM mission_contract_versions
                             WHERE project=? AND mission=?""",scope).fetchone()[0]

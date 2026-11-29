@@ -51,6 +51,9 @@ def compile_views(snapshot, *, focus, role):
         packet['experiment_observations'] = {k:v for k,v in experiments.items() if k in selected}
     if 'outcome' in snapshot:
         packet['outcome'] = snapshot['outcome']
+    decisions = snapshot.get('decision_history', [])
+    if decisions and decisions[-1]['event'] == snapshot.get('outcome', {}).get('event'):
+        packet['latest_decision'] = decisions[-1]
     def escape(value):
         return html.escape(str(value), quote=True)
     def details(title, body):
@@ -66,6 +69,8 @@ def compile_views(snapshot, *, focus, role):
             status = f"<p>{scope} · {escape(observation['recorded_status'])} · rc {escape(observation['returncode'])}</p>"
         articles.append(details(f"{n['kind']} · {n['id']}", f"<p>{escape(n['summary'])}</p><p>{refs}</p>"
                                 f"{status}<p>{escape(n['source'] or '')} {escape(n['action'] or '')}</p>"))
+    decision_view = ''.join(details(entry['status']+' · '+entry['event'],
+                                    '<pre>'+escape(_encoded(entry['report']))+'</pre>') for entry in decisions)
     title = escape(snapshot['mission'])
     document = f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
@@ -74,7 +79,7 @@ summary{{cursor:pointer;font-weight:600}}details{{border-top:1px solid #bdcbc7;p
 dt{{font-weight:600}}dd{{margin:0 0 .5rem}}footer{{overflow-wrap:anywhere}}</style>
 <main><h1>{title}</h1><p>{escape(snapshot.get('outcome', {}).get('status','IN_PROGRESS'))}</p>{details('Mission contract','<dl>'+contract+'</dl>')}
 <h2>Research frontier</h2><p>{escape(', '.join(snapshot['frontier']))}</p>
-<h2>Research graph</h2>{''.join(articles)}</main>
+<h2>Research graph</h2>{''.join(articles)}{details('Decision history',decision_view) if decisions else ''}</main>
 <footer>State revision {escape(snapshot['basis'])} · SHA-256 {state_hash}</footer></html>"""
     return packet, document
 

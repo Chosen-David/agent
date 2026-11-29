@@ -7,6 +7,12 @@ from tempfile import TemporaryDirectory
 
 
 CASES = [
+    ('mission_outcomes','test_mission_graph',
+     'MissionGraphTests.test_forked_graph_with_same_numeric_revision_cannot_reuse_approval',
+     'state_sha256=sha(snap)', "state_sha256='omitted'", 'PermissionError not raised'),
+    ('mission_outcomes','test_mission_graph',
+     'MissionGraphTests.test_exhaustion_requires_negative_target_and_complete_research',
+     "elif row.get('finding')!='satisfied':", "elif False:", 'ValueError not raised'),
     ('research_handoff','test_research_handoff',
      'OpinionDeliveryTests.test_crash_before_primary_creation_can_use_host_atomic_ensure',
      'if response is None and callable(ensure):', 'if False:', 'awaiting-opinion-receipt'),
