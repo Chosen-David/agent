@@ -1,0 +1,104 @@
+"""Host adapter for reproducing a preapproved, deterministic JSON result on CPU.
+
+The operator supplies a trusted Python producer and an independently validated
+reference. The proposal never selects a program. A missing completion record
+after submission requires reconciliation against the original directory.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+
+
+class CPUReproduction:
+    def __init__(self, directory, proposal, script, script_sha256, result_sha256, timeout):
+        self.directory = Path(directory).resolve(strict=True)
+        self.proposal_digest = digest(canonical(proposal))
+        self.script = Path(script).resolve(strict=True)
+        if type(timeout) != int or timeout < 1:
+            raise ValueError('positive wall time required')
+        self.binding = dict(proposal_sha256=self.proposal_digest, script=str(self.script),
+                            script_sha256=script_sha256, expected_json_sha256=result_sha256,
+                            timeout_seconds=timeout, output=str(self.directory))
+
+    def authorize_followup(self, proposal):
+        if digest(canonical(proposal)) == self.proposal_digest:
+            return dict(self.binding)
+
+    def ensure_followup(self, key, proposal, binding):
+        if key != proposal['task'] or binding != self.authorize_followup(proposal):
+            raise ValueError('unbound CPU calculation')
+        target = self.directory / self.proposal_digest
+        try:
+            target.mkdir(mode=0o700)
+        except FileExistsError:
+            receipt = target/'receipt.json'
+            if receipt.exists():
+                return json.loads(receipt.read_bytes())
+            return None
+        # The exclusive directory reserves this effect even if the caller dies
+        # during spawn. Never adopt output from an unrelated calculation.
+        process = subprocess.Popen([sys.executable,'-I',__file__,str(target),canonical(binding).decode()],
+                                   cwd=target, start_new_session=True, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   env=dict(PATH=os.defpath,CUDA_VISIBLE_DEVICES=''))
+        threading.Thread(target=process.wait,daemon=True).start()
+        return None
+
+    def verify_followup(self, key, proposal, binding, receipt):
+        if key != proposal['task'] or binding != self.authorize_followup(proposal):
+            return False
+        target = self.directory/self.proposal_digest
+        if receipt != json.loads((target/'receipt.json').read_bytes()) or receipt['returncode'] != 0:
+            return False
+        value = json.loads((target/'result.json').read_bytes())
+        return (receipt['binding_sha256'] == digest(canonical(binding)) and
+                digest(canonical(value)) == receipt['json_sha256'] == binding['expected_json_sha256'])
+
+
+def calculate(target, binding):
+    status = dict(binding_sha256=digest(canonical(binding)), host_pid=os.getpid(),
+                  boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+    try:
+        run_producer(target, binding, status)
+    except (OSError, ValueError) as error:
+        status.update(returncode=1, error=str(error))
+    tmp = target/'receipt.tmp'
+    tmp.write_bytes(canonical(status))
+    tmp.replace(target/'receipt.json')
+
+
+def run_producer(target, binding, status):
+    script = Path(binding['script'])
+    source = script.read_bytes()
+    if digest(source) != binding['script_sha256']:
+        raise ValueError('producer changed since approval')
+    # Execute the checked bytes while retaining __file__ for source-relative inputs.
+    runner = "import sys;p=sys.argv[1];exec(compile(sys.stdin.buffer.read(),p,'exec'),{'__name__':'__main__','__file__':p})"
+    with (target/'result.json').open('xb') as output, (target/'stderr').open('xb') as errors:
+        with subprocess.Popen([sys.executable,'-I','-c',runner,str(script)],stdin=subprocess.PIPE,
+                              stdout=output,stderr=errors) as child:
+            status['producer_pid'] = child.pid
+            try:
+                child.communicate(source,timeout=binding['timeout_seconds'])
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.communicate()
+            status['returncode'] = child.returncode
+    if status['returncode']==0:
+        status['json_sha256'] = digest(canonical(json.loads((target/'result.json').read_bytes())))
+
+
+if __name__=='__main__':
+    calculate(Path(sys.argv[1]),json.loads(sys.argv[2]))
