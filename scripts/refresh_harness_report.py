@@ -21,6 +21,38 @@ BEGIN = '<!-- production-snapshot:begin -->'
 END = '<!-- production-snapshot:end -->'
 
 
+def development_usage(trials):
+    archive = json.loads((trials/'development-session-usage.json').read_bytes())
+    rows = []
+    roles = {'primary':'主 AI','review':'独立审查'}
+    seen = set()
+    for session in archive['sessions']:
+        thread = session['thread']
+        if thread in seen:
+            raise ValueError('development trace counted twice')
+        seen.add(thread)
+        total = session['total']
+        groups = session['by_host_turn_trigger']
+        uncached = total['input_tokens'] - total['cached_input_tokens']
+        if (uncached != session['uncached_input'] or uncached < 0
+                or total['total_tokens'] != total['input_tokens'] + total['output_tokens']
+                or any(sum(g['usage'].get(key,0) for g in groups.values()) != value
+                       for key,value in total.items())):
+            raise ValueError('development usage does not reconcile with turn groups')
+        goal = groups['goal']
+        values = (total['input_tokens'],total['cached_input_tokens'],uncached,
+                  total['output_tokens'],goal['turns'],goal['usage']['input_tokens'])
+        rows.append('<tr><th>'+roles[session['role']]+'</th>'+
+                    ''.join(f'<td>{value:,}</td>' for value in values)+'</tr>')
+    return ('<details><summary>开发会话累计 Token 与自动续轮</summary>'
+            f'<p>统计截止 {escape(archive["through_utc"])}（UTC）。主线程与审查线程分别列示。'
+            '自动续轮输入已包含在累计输入中；费用需结合实际计价另行核算。</p>'
+            '<table><thead><tr><th>线程</th><th>累计输入</th><th>其中缓存</th><th>非缓存输入</th>'
+            '<th>输出</th><th>自动续轮数</th><th>自动续轮输入</th></tr></thead><tbody>'
+            +''.join(rows)+'</tbody></table><a href="../../agent_doc/results/mission-context-v5-pilot/'
+            'development-session-usage.json">逐线程计数、归因口径与统计截止时间</a></details>')
+
+
 def v4_timer_trials(trials):
     folder = trials/'v4-timer-recovery'
     protocol = json.loads((folder/'protocol.json').read_bytes())
@@ -208,7 +240,7 @@ def render(ledger, catalog, scopes, trials):
                      '<a href="../../agent_doc/results/mission-v4-v5-registry/graph-rollback.json">'
                      '原始观测、哈希与独立核验</a></details>')
     return ('<section id="production-snapshot"><h2>生产 Mission 与上下文试验快照</h2>'
-            +''.join(cards)+rollback_view+v4_timer_trials(trials)+successor_trials(trials)+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
+            +''.join(cards)+rollback_view+development_usage(trials)+v4_timer_trials(trials)+successor_trials(trials)+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
             '<p>同一开发题的重复试验，输入为各阶段服务端计数。通过率仅适用于该题。</p>'
             '<table><thead><tr><th>方案</th><th>试验数</th><th>输入中位数</th><th>输入范围</th>'
             '<th>缓存输入中位数</th><th>非缓存输入中位数</th><th>输出中位数</th>'
