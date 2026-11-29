@@ -509,6 +509,7 @@ class SourceRecovery(unittest.TestCase):
             host.outbox.record_incident.assert_called_once()
 
     def test_terminal_wakeup_dispatches_configured_review_only_when_evidence_exists(self):
+        from scripts.supervise_training_continuation import SuccessorReconciliationError
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'endpoint.json'
@@ -523,6 +524,11 @@ class SourceRecovery(unittest.TestCase):
             self.assertFalse(host.wake_ready(contract))
             host.dispatch_endpoint.assert_not_called()
             path.write_text('{}')
+            host.reviewer.return_value = {'critic_review': {}}
+            with self.assertRaisesRegex(SuccessorReconciliationError, 'producer revision'):
+                host.wake_ready(dict(basis=[2,4]))
+            host.dispatch_endpoint.assert_not_called()
+            host.reviewer.return_value = None
             host.dispatch_endpoint.return_value = 'rate-limited'
             self.assertFalse(host.wake_ready(contract))
             host.review_retry_at = 100
