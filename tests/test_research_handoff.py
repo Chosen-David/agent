@@ -200,3 +200,12 @@ class OpinionDeliveryTests(unittest.TestCase):
             self.addCleanup(upgraded.db.close)
             followup=upgraded.db.execute('SELECT task,mission,instruction,state FROM research_followup_tasks').fetchone()
             self.assertEqual(tuple(followup),(key,'V5','compare equal steps','proposed'))
+            host.authorize_followup=lambda proposal: None
+            self.assertEqual(upgraded.advance_followup(key,host),'awaiting-authorization')
+            host.authorize_followup=lambda proposal: {'capability':'paired CPU comparison'}
+            host.ensure_followup=lambda *args: {'verified_steps':4}
+            host.verify_followup=lambda *args: False
+            self.assertEqual(upgraded.advance_followup(key,host),'unverified')
+            host.verify_followup=lambda k,p,b,result: result=={'verified_steps':4}
+            self.assertEqual(upgraded.advance_followup(key,host),'completed')
+            self.assertEqual(upgraded.advance_followup(key,None),'completed')

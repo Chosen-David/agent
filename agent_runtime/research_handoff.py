@@ -35,6 +35,8 @@ class ResearchHandoff:
                  json_extract(receipt,'$.evidence'),json_extract(receipt,'$.disposition'),'proposed'
           FROM research_opinion_consumption AS c WHERE receipt IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM research_followup_tasks AS f WHERE f.task=c.intent);
+        CREATE TABLE IF NOT EXISTS research_followup_results(
+          task TEXT PRIMARY KEY, binding TEXT NOT NULL, receipt TEXT);
         CREATE TABLE IF NOT EXISTS research_services(
           pool TEXT PRIMARY KEY, heartbeat REAL, available INTEGER, reason TEXT);
         """)
@@ -134,6 +136,48 @@ class ResearchHandoff:
                     continue
                 outcomes[task] = self._consume_opinion(spec,opinion,host) if verified is True else 'stale-opinion'
         return outcomes
+
+    def advance_followup(self, task, host):
+        """Schedule a verified proposal through an explicitly authorized host adapter.
+
+        The adapter binds capability and resources to immutable task contents.
+        ensure_followup must recover an existing effect by key before starting it.
+        """
+        with self.lock('followup:'+task) as owned:
+            if not owned:
+                return 'busy'
+            row = self.db.execute('SELECT * FROM research_followup_tasks WHERE task=?',(task,)).fetchone()
+            if row is None:
+                raise KeyError(task)
+            if row['state']=='completed':
+                return 'completed'
+            proposal = dict(row)
+            proposal.pop('state')
+            proposal['evidence'] = json.loads(proposal['evidence'])
+            # An opinion or a free-text next step cannot confer a capability.
+            binding = host.authorize_followup(proposal)
+            if not isinstance(binding,dict) or not binding:
+                return 'awaiting-authorization'
+            packed = json.dumps(binding,sort_keys=True,allow_nan=False)
+            with self.db:
+                prior = self.db.execute('SELECT binding FROM research_followup_results WHERE task=?',(task,)).fetchone()
+                if prior and prior['binding']!=packed:
+                    raise ValueError('follow-up execution binding changed')
+                if prior is None:
+                    self.db.execute('INSERT INTO research_followup_results VALUES(?,?,NULL)',(task,packed))
+                    self.db.execute("UPDATE research_followup_tasks SET state='dispatched' WHERE task=?",(task,))
+                    self._event(proposal['review'],'followup-dispatch',task)
+            result = host.ensure_followup(task,proposal,binding)
+            if result is None:
+                return 'pending'
+            if host.verify_followup(task,proposal,binding,result) is not True:
+                return 'unverified'
+            with self.db:
+                self.db.execute('UPDATE research_followup_results SET receipt=? WHERE task=?',
+                                (json.dumps(result,sort_keys=True,allow_nan=False),task))
+                self.db.execute("UPDATE research_followup_tasks SET state='completed' WHERE task=?",(task,))
+                self._event(proposal['review'],'followup-completed',task)
+            return 'completed'
 
     def reconcile_review(self,task,host):
         """Bounded re-dispatch only after the host accounts for the prior RPC."""
