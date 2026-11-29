@@ -418,3 +418,5 @@
 - [Harness 2.0 单轮真实上下文基线](mission-harness-v2-context-baseline/verification.md) · [原生计数与输入哈希](mission-harness-v2-context-baseline/observation.json)，2026-11-29。更新条件为相同口径的新证据或独立复核。
 
 - 原生 CPU 科研接力迭代：[最初两线程接力](mission-native-cpu-trial-001/outcome.json)、[未请求退出 002](mission-native-cpu-trial-002/outcome.json)、[未请求退出 003](mission-native-cpu-trial-003/outcome.json)、[带退出许可和实际进程证据的 004](mission-native-cpu-trial-004/outcome.json)。同一 CPU 二次目标，开发中更改了时序记录及行为契约。按试验单独核验，不合并为独立同分布样本。
+
+- [V4/V5 existing production claims](mission-v4-v5-registry/README.md) · pinned attempt identity and request digest, view regeneration command and scope. Refresh lifecycle fields from the producer registry; retain original attempts across recovery.
