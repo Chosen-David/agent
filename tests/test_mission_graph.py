@@ -273,3 +273,12 @@ class MissionGraphTests(unittest.TestCase):
                      basis=(1,2+2*i),source=trial+'.json')
         ids={n['id'] for n in compile_packet(g.snapshot(),role='primary',focus=[])['nodes']}
         self.assertEqual(ids,{'q','trial1','result1'})
+
+        from agent_runtime.mission_experiments import exit_observation_id
+        ref=dict(type='training-attempt/v1',claim='claim',owner='owner')
+        g.append('new','experiment','next trial',links={'tests':['q']},basis=(1,5),source=ref)
+        exit_id=exit_observation_id(ref)
+        g.append(exit_id,'evidence','exit only',links={'observed_in':['new']},
+                 basis=(1,6),source='exit receipt')
+        ids={n['id'] for n in compile_packet(g.snapshot(),role='primary',focus=[])['nodes']}
+        self.assertEqual(ids,{'q','trial1','result1','new',exit_id})

@@ -3,6 +3,8 @@ import hashlib
 import html
 import json
 
+from .mission_experiments import exit_observation_id
+
 
 def _encoded(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
@@ -78,8 +80,12 @@ def compile_packet(snapshot, *, focus, role):
         latest = {}
         for evidence in nodes.values():
             for trial in evidence['links'].get('observed_in', ()):
-                for target in frontier.intersection(nodes[trial]['links'].get('tests', ())):
-                    latest[target] = evidence['id']
+                experiment = nodes[trial]
+                ref = experiment['source']
+                is_exit = (isinstance(ref, dict) and ref.get('type') == 'training-attempt/v1'
+                           and evidence['id'] == exit_observation_id(ref))
+                for target in frontier.intersection(experiment['links'].get('tests', ())):
+                    latest[target, is_exit] = evidence['id']
         selected.update(latest.values())
         selected.update(k for k,v in snapshot.get('experiment_observations', {}).items()
                         if v['current'] and v['recorded_status'] in ('running','claimed'))

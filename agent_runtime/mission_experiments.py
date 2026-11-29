@@ -97,6 +97,10 @@ def _observations(snapshot, db):
     return observations
 
 
+def exit_observation_id(reference):
+    return 'exit-' + fingerprint(reference)
+
+
 def observe_exit(graph, database, node):
     """Record one operational terminal observation; scientific validation stays separate."""
     snapshot = graph.snapshot()
@@ -111,7 +115,7 @@ def observe_exit(graph, database, node):
         raise ValueError('superseded attempt lacks a confirmed exit')
     if attempt['recorded_status'] in ('running', 'claimed') or attempt['returncode'] is None:
         return None
-    identity = 'exit-' + fingerprint(ref)
+    identity = exit_observation_id(ref)
     observation = dict(reference=ref, returncode=attempt['returncode'])
     source = json.dumps(observation, sort_keys=True)
     existing = next((item for item in snapshot['nodes'] if item['id'] == identity), None)
