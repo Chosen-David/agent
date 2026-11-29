@@ -28,16 +28,25 @@ def prompt_packet(packet):
     def encode(value):
         return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
+    from .mission_views import session_input
+
     opinion = encode(packet['opinion'])
     original = encode(packet)
+    result = dict(packet)
     for key, value in packet['evidence'].items():
         if encode(value) == opinion:
-            referenced = dict(contract=packet['contract'], evidence=packet['evidence'],
-                              opinion_evidence_key=key)
-            compact = encode(referenced)
-            if len(compact.encode()) < len(original.encode()):
-                return compact
-    return original
+            result.pop('opinion')
+            result['opinion_evidence_key'] = key
+            break
+    contract = packet['evidence'].get('mission_contract')
+    if isinstance(contract,dict):
+        reduced = json.loads(session_input({'contract':contract}))
+        if len(reduced)>1:
+            result['evidence'] = dict(packet['evidence'],mission_contract=reduced.pop('contract'))
+            result['mission_contract_refs'] = reduced
+    return min((original,encode(result)),key=lambda text:len(text.encode()))
+
+
 
 
 class NativeOpinionConsumer:
@@ -128,7 +137,9 @@ class NativeOpinionConsumer:
                 prompt = ('Act as the successor primary. Independently evaluate the critic against the contract '
                           'and supplied evidence. Cite exact evidence keys and identify an executable next task. '
                           'Preserve negative results and call out unsupported claims. When opinion_evidence_key is present, '
-                          'read the critic opinion from that evidence entry.\n'+prompt_packet(packet))
+                          'read the critic opinion from that evidence entry. In mission_contract_refs, contract_list_refs '
+                          'maps a list field and zero-based index to its source field; contract_field_refs maps '
+                          'whole fields to their sources in evidence.mission_contract.\n'+prompt_packet(packet))
                 properties = dict(SCHEMA['properties'], evidence={
                     'type':'array','items':{'type':'string','enum':sorted(packet['evidence'])}})
                 identity, response, native = server.run(self.model,prompt,dict(SCHEMA,properties=properties),self.tree,

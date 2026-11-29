@@ -124,3 +124,19 @@ class OpinionContext(unittest.TestCase):
         for name, owner in compressed.pop('contract_field_refs').items():
             compressed['contract'][name] = compressed['contract'][owner]
         self.assertEqual(compressed,packet)
+
+    def test_successor_packet_restores_mission_constraints_and_evidence_keys(self):
+        text = '必须保留历史反例'*80
+        contract = dict(acceptance=text,stop=text,deliverables=['report',text])
+        packet = dict(contract=dict(task='decide'),opinion='review'*80,
+                      evidence=dict(critic='review'*80,mission_contract=contract,negative='failed'))
+        reduced = json.loads(prompt_packet(packet))
+        refs = reduced.pop('mission_contract_refs')
+        body = reduced['evidence']['mission_contract']
+        for field,items in refs['contract_list_refs'].items():
+            for index,owner in items.items():
+                body[field][int(index)] = body[owner]
+        for field,owner in refs['contract_field_refs'].items():
+            body[field] = body[owner]
+        reduced['opinion'] = reduced['evidence'][reduced.pop('opinion_evidence_key')]
+        self.assertEqual(reduced,packet)
