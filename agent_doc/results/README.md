@@ -419,7 +419,7 @@
 
 - 原生 CPU 科研接力迭代：[最初两线程接力](mission-native-cpu-trial-001/outcome.json)、[未请求退出 002](mission-native-cpu-trial-002/outcome.json)、[未请求退出 003](mission-native-cpu-trial-003/outcome.json)、[带退出许可和实际进程证据的 004](mission-native-cpu-trial-004/outcome.json)。同一 CPU 二次目标，开发中更改了时序记录及行为契约。按试验单独核验，不合并为独立同分布样本。
 
-- [V4/V5 existing production claims](mission-v4-v5-registry/README.md) · pinned attempt identity and request digest, view regeneration command and scope. Refresh lifecycle fields from the producer registry; retain original attempts across recovery.
+- [V4/V5 existing production claims](mission-v4-v5-registry/README.md) · pinned attempt identity and request digest, view regeneration command and scope. Refresh lifecycle fields from the producer registry; retain original attempts across recovery. [V5 科研图跨版本回滚演练](mission-v4-v5-registry/graph-rollback.json)记录生产库副本在两个版本间的读写结果。
 
 - [错误 Critic 意见的原生消费](mission-opinion-native-002/report.json) · [首轮证据标识错误](mission-opinion-native-001/report.json) · [独立验收范围](mission-opinion-native-002/verification.md) · [后续四步及十二步成对诊断](mission-opinion-native-002/followup.json)。后续授权、执行、验证与模型建议分别登记。
 

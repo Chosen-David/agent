@@ -1,0 +1,52 @@
+{
+  "mission": "chosen-agent/V5-loss-and-research-continuation-20261129",
+  "date": "2026-11-29",
+  "method": "SQLite online backup from mode=ro source. Each stage opens Admission(Store(copy)) in a fresh Python process. First three append one question to the copy using the observed revision. All four check SQLite integrity and foreign keys.",
+  "scope": "Research graph and contract only. No production deployment, supervisor rollback, external job, catalog migration or model invocation.",
+  "sha256_probe": "4ded6684ab28d51449dca38f8cec8b053631c6c7ffcb2eb9a8e6f2dfa749fca7",
+  "raw_observations": [
+    {
+      "stage": "baseline",
+      "basis": [
+        1,
+        41
+      ],
+      "contract": "e21cc90e2ad6e5fb99834d2537d9eb7806897bda43c1c6d0b0d76d9b1ed511af",
+      "original_nodes": "d9acfacb6e8e2d378a08b45e9bbf05f0cbfe5bf28a0b12c0b58286413e7b65e5",
+      "checkout": "92b4eaf8d7517b8c234fd18c1d79234422199615"
+    },
+    {
+      "stage": "candidate",
+      "basis": [
+        1,
+        42
+      ],
+      "contract": "e21cc90e2ad6e5fb99834d2537d9eb7806897bda43c1c6d0b0d76d9b1ed511af",
+      "original_nodes": "d9acfacb6e8e2d378a08b45e9bbf05f0cbfe5bf28a0b12c0b58286413e7b65e5",
+      "checkout": "718e4dea3124855d1df508e50d1f33c8ef3b4f04"
+    },
+    {
+      "stage": "rollback",
+      "basis": [
+        1,
+        43
+      ],
+      "contract": "e21cc90e2ad6e5fb99834d2537d9eb7806897bda43c1c6d0b0d76d9b1ed511af",
+      "original_nodes": "d9acfacb6e8e2d378a08b45e9bbf05f0cbfe5bf28a0b12c0b58286413e7b65e5",
+      "checkout": "92b4eaf8d7517b8c234fd18c1d79234422199615"
+    },
+    {
+      "stage": "forward",
+      "basis": [
+        1,
+        44
+      ],
+      "contract": "e21cc90e2ad6e5fb99834d2537d9eb7806897bda43c1c6d0b0d76d9b1ed511af",
+      "original_nodes": "d9acfacb6e8e2d378a08b45e9bbf05f0cbfe5bf28a0b12c0b58286413e7b65e5",
+      "checkout": "718e4dea3124855d1df508e50d1f33c8ef3b4f04"
+    }
+  ],
+  "reproducer": "scripts/benchmark_graph_rollback.py",
+  "reproducer_sha256": "e9840c4650ac37532e9f8415104bc91444073a4078af7b84995943cc2256d411",
+  "verification": "Independent reviewer checked both import resolutions, production at revision 41, copy at 44, original graph and contract equality, integrity_check and foreign_key_check. Second replay explicitly checked imports and produced identical four observations."
+}
