@@ -101,3 +101,13 @@ class OpinionContext(unittest.TestCase):
             consumer._receipt = lambda _: dict(response=json.dumps(response),native=json.dumps(native),
                                                packet_sha256=sha(consumer._packet(spec,'critic')))
             self.assertFalse(consumer.verify_opinion_consumption('k',spec,'critic',response))
+
+    def test_compact_index_retains_scoped_decision_limitations_without_polarity_tag(self):
+        from agent_runtime.mission_views import evidence_index
+        nodes = [dict(id=k,kind='evidence',links={},summary=k) for k in ('old','paired','limit')]
+        for key,targets,basis in [('prior',['a'],['old']),('current',['a'],['limit']),('other',['b'],['paired'])]:
+            nodes.append(dict(id=key,kind='decision',summary=key,links=dict(about=targets,based_on=basis)))
+        entries = {n['id']:n for n in evidence_index(dict(nodes=nodes))['catalog']}
+        self.assertNotIn('summary',entries['old'])
+        self.assertEqual(entries['limit']['summary'],'limit')
+        self.assertEqual(entries['paired']['summary'],'paired')

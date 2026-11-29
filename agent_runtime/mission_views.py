@@ -161,10 +161,19 @@ def evidence_index(packet):
     index = {k:v for k,v in packet.items() if k not in ('nodes','experiment_observations')}
     index['packet_sha256'] = hashlib.sha256(_encoded(packet).encode()).hexdigest()
     index['catalog'] = []
+    # Limitations such as unmatched batches may constrain a decision without
+    # formally contradicting a hypothesis. Preserve the evidence behind the
+    # latest decision for each target in the initial retrieval index.
+    latest_basis = {}
+    for node in packet['nodes']:
+        if node['kind']=='decision':
+            for target in node['links'].get('about', ()):
+                latest_basis[target] = node['links'].get('based_on', ())
+    visible_evidence = set(packet.get('focus', ())).union(*latest_basis.values())
     for node in packet['nodes']:
         entry = dict(id=node['id'],kind=node['kind'],links=node['links'])
         if (node['kind'] in ('decision','question') or node['links'].get('contradicts') or
-                node['kind'] == 'evidence' and node['id'] in packet.get('focus', ())):
+                node['kind'] == 'evidence' and node['id'] in visible_evidence):
             entry['summary'] = node['summary']
         observation = packet.get('experiment_observations',{}).get(node['id'])
         if observation:
