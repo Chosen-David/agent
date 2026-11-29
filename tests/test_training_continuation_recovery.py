@@ -146,15 +146,15 @@ class SourceRecovery(unittest.TestCase):
             host.folder = Path(tmp)
             host.c = dict(deadline_epoch=time.time()+60,poll_seconds=2)
             host.followup_adapter = object()
-            host._advance_followup_once = Mock(side_effect=['busy','pending','completed'])
+            host._advance_followup_once = Mock(side_effect=['busy','retry-admission','pending','completed'])
             def wait(delay):
                 status=json.loads((host.folder/'followup-status.json').read_bytes())
-                self.assertIn(status['state'],('busy','pending'))
+                self.assertIn(status['state'],('busy','pending','retry-admission'))
                 self.assertIn('next_poll_epoch',status)
             with patch('scripts.supervise_training_continuation.time.sleep',side_effect=wait):
                 self.assertEqual(host.advance_verified_task('original',2),'completed')
             self.assertEqual([call.args for call in host._advance_followup_once.call_args_list],
-                             [('original',2)]*3)
+                             [('original',2)]*4)
 
     def test_verified_retirement_successor_enqueues_before_ack(self):
         from unittest.mock import Mock

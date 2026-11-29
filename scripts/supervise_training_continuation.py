@@ -289,7 +289,8 @@ class TrainingHost:
         while True:
             state = self._advance_followup_once(key,revision)
             status = dict(task=key,contract_revision=revision,state=state)
-            if state in ('pending','busy'):
+            retryable = state in ('pending','busy','retry-admission')
+            if retryable:
                 remaining = self.c['deadline_epoch'] - time.time()
                 if remaining <= 0:
                     status['recovery'] = 'resume the original task with the same execution adapter'
@@ -300,7 +301,7 @@ class TrainingHost:
             elif state == 'unverified':
                 status['recovery'] = 'reconcile original execution evidence before acceptance'
             atomic_json(self.folder/'followup-status.json',status)
-            if state not in ('pending','busy'):
+            if not retryable:
                 return state
             time.sleep(delay)
 
