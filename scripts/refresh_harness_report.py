@@ -1,5 +1,6 @@
 """Refresh the production snapshot and matched context trials in the existing report."""
 import argparse
+import json
 from contextlib import closing
 from html import escape
 from pathlib import Path
@@ -88,8 +89,21 @@ def render(ledger, catalog, scopes, trials):
         rows.append(f"<tr><th>{arm}</th><td>{len(samples)}</td><td>{median(counts):,.0f}</td>"
                     f"<td>{min(counts):,}–{max(counts):,}</td>{usage_cells}"
                     f"<td>{sum(s['passed'] for s in samples)}/{len(samples)}</td></tr>")
+    rollback_path = ROOT/'agent_doc/results/mission-v4-v5-registry/graph-rollback.json'
+    rollback = json.loads(rollback_path.read_text())
+    stages = ''.join(
+        f"<tr><td>{escape(row['stage'])}</td><td><code>{escape(row['checkout'][:8])}</code></td>"
+        f"<td>{row['basis'][0]}</td><td>{row['basis'][1]}</td></tr>"
+        for row in rollback['raw_observations'])
+    rollback_view = ('<details><summary>V5 科研图读写与版本回滚</summary>'
+                     '<p>在生产 SQLite 在线副本上切换版本。每一行对应一个独立进程读取的修订。</p>'
+                     '<table><thead><tr><th>阶段</th><th>运行版本</th><th>合同修订</th><th>图修订</th>'
+                     '</tr></thead><tbody>'+stages+'</tbody></table>'
+                     '<p>适用范围为科研图与合同。生产监督器、资源账本与外部作业回滚仍待演练。</p>'
+                     '<a href="../../agent_doc/results/mission-v4-v5-registry/graph-rollback.json">'
+                     '原始观测、哈希与独立核验</a></details>')
     return ('<section id="production-snapshot"><h2>生产 Mission 与上下文试验快照</h2>'
-            +''.join(cards)+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
+            +''.join(cards)+rollback_view+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
             '<p>同一开发题的重复试验，输入为各阶段服务端计数。通过率仅适用于该题。</p>'
             '<table><thead><tr><th>方案</th><th>试验数</th><th>输入中位数</th><th>输入范围</th>'
             '<th>缓存输入中位数</th><th>非缓存输入中位数</th><th>输出中位数</th>'
