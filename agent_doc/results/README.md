@@ -414,3 +414,5 @@
 | [workflow-transfer-reading-20261026](workflow-transfer-reading-20261026/) | 4 | [record.json](workflow-transfer-reading-20261026/record.json) · [inputs.json](workflow-transfer-reading-20261026/inputs.json) |
 | [working-memory-reading-20261027](working-memory-reading-20261027/) | 4 | [record.json](working-memory-reading-20261027/record.json) · [inputs.json](working-memory-reading-20261027/inputs.json) |
 | [wtb-authority-reading-20261029](wtb-authority-reading-20261029/) | 4 | [record.json](wtb-authority-reading-20261029/record.json) · [independent-review.md](wtb-authority-reading-20261029/independent-review.md) |
+
+- [Harness 2.0 单轮真实上下文基线](mission-harness-v2-context-baseline/verification.md) · [原生计数与输入哈希](mission-harness-v2-context-baseline/observation.json)，2026-11-29。更新条件为相同口径的新证据或独立复核。
