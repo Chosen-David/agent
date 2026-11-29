@@ -129,11 +129,32 @@ class SourceRecovery(unittest.TestCase):
             host.advance_verified_task('first',1)
             host.advance_verified_task('first',1)
             self.assertEqual(json.loads((host.folder/'followup-status.json').read_bytes())['state'],'completed')
-            record_contract(store,*host.scope,dict(dict.fromkeys(CONTRACT_FIELDS,'ticket'),scope='new scope'),
-                            expected_revision=1,approval='new-ticket',verify_approval=lambda *args:True)
+            def amend_during_authorization(proposal):
+                record_contract(store,*host.scope,dict(dict.fromkeys(CONTRACT_FIELDS,'ticket'),scope='new scope'),
+                                expected_revision=1,approval='new-ticket',verify_approval=lambda *args:True)
+                return {'capability':'compute'}
+            host.followup_adapter.authorize_followup = amend_during_authorization
             host.advance_verified_task('second',1)
             self.assertEqual(json.loads((host.folder/'followup-status.json').read_bytes())['state'],'stale-contract')
             self.assertFalse((host.folder/'second').exists())
+
+    def test_followup_poll_keeps_original_key_without_reopening_model(self):
+        import time
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.c = dict(deadline_epoch=time.time()+60,poll_seconds=2)
+            host.followup_adapter = object()
+            host._advance_followup_once = Mock(side_effect=['busy','pending','completed'])
+            def wait(delay):
+                status=json.loads((host.folder/'followup-status.json').read_bytes())
+                self.assertIn(status['state'],('busy','pending'))
+                self.assertIn('next_poll_epoch',status)
+            with patch('scripts.supervise_training_continuation.time.sleep',side_effect=wait):
+                self.assertEqual(host.advance_verified_task('original',2),'completed')
+            self.assertEqual([call.args for call in host._advance_followup_once.call_args_list],
+                             [('original',2)]*3)
 
     def test_verified_retirement_successor_enqueues_before_ack(self):
         from unittest.mock import Mock

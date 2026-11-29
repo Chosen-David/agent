@@ -20,7 +20,7 @@ from agent_runtime.codex_host import AppServer,load_profile
 from agent_runtime.documents import atomic_json
 from agent_runtime.mission_continuation import Continuations
 from agent_runtime.mission_experiments import bind_experiment,read_attempt,registry_view
-from agent_runtime.mission_outcomes import dispatch_gate, start_fence
+from agent_runtime.mission_outcomes import MissionStartDenied, dispatch_gate, start_fence
 from agent_runtime.mission_state import MissionGraph
 from agent_runtime.mission_views import compile_packet, read_view_snapshot, session_input
 from agent_runtime.native_opinion import NativeOpinionConsumer
@@ -282,13 +282,44 @@ class TrainingHost:
     def advance_verified_task(self,key,revision):
         if self.followup_adapter is None:
             return
+        while True:
+            state = self._advance_followup_once(key,revision)
+            status = dict(task=key,contract_revision=revision,state=state)
+            if state in ('pending','busy'):
+                remaining = self.c['deadline_epoch'] - time.time()
+                if remaining <= 0:
+                    status['recovery'] = 'resume the original task with the same execution adapter'
+                    atomic_json(self.folder/'followup-status.json',status)
+                    raise TimeoutError('follow-up observation window expired; original task retained')
+                delay = min(remaining,max(1,self.c['poll_seconds']))
+                status['next_poll_epoch'] = time.time()+delay
+            elif state == 'unverified':
+                status['recovery'] = 'reconcile original execution evidence before acceptance'
+            atomic_json(self.folder/'followup-status.json',status)
+            if state not in ('pending','busy'):
+                return state
+            time.sleep(delay)
+
+    def _advance_followup_once(self,key,revision):
         with self.admission.store.transaction() as db:
             state = dispatch_gate(db,self.scope,bound_revision=revision)
         if state is None:
+            adapter = self.followup_adapter
+            def submit(task,proposal,binding):
+                # Only a short, idempotent local submit/lookup runs under this fence.
+                # Adapters return None for pending work; verification runs outside it.
+                with start_fence(self.admission.store,*self.scope,bound_revision=revision):
+                    return adapter.ensure_followup(task,proposal,binding)
+            fenced = SimpleNamespace(authorize_followup=adapter.authorize_followup,
+                                     ensure_followup=submit,verify_followup=adapter.verify_followup)
             handoff = ResearchHandoff(self.c['catalog'])
             with closing(handoff.db):
-                state = handoff.advance_followup(key,self.followup_adapter)
-        atomic_json(self.folder/'followup-status.json',dict(task=key,contract_revision=revision,state=state))
+                try:
+                    state = handoff.advance_followup(key,fenced)
+                except MissionStartDenied:
+                    with self.admission.store.transaction() as db:
+                        state = dispatch_gate(db,self.scope,bound_revision=revision) or 'retry-admission'
+        return state
 
     def record_followup(self,key,revision,response):
         handoff = ResearchHandoff(self.c['catalog'])
@@ -528,7 +559,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint','reconcile_endpoint','reconcile_retired_followup'])
     parser.add_argument('config',type=Path)
-    parser.add_argument('--followup-adapter',type=Path,help='operator-selected trusted follow-up executor')
+    parser.add_argument('--followup-adapter',type=Path,help='trusted executor; ensure_followup must be a short idempotent local submission and return None while pending')
     args=parser.parse_args()
     folder=args.config.resolve().parent
     host=TrainingHost(read(args.config),folder)
