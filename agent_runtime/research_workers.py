@@ -3,6 +3,7 @@ from contextlib import nullcontext
 import argparse
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 import subprocess
@@ -189,6 +190,8 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
     process = None
     try:
         output.mkdir(parents=True, exist_ok=True)
+        if artifact_name is not None and os.path.lexists(output / artifact_name):
+            raise FileExistsError('existing worker artifact requires reconciliation')
         with event_path.open('x') as events:
             fence = start_fence(admission.store,project,mission,bound_revision=contract_revision) if mission else nullcontext()
             with fence:

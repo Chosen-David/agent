@@ -42,14 +42,29 @@ class Settlement(unittest.TestCase):
             root = Path(tmp)
             (root/'out').mkdir()
             path = root/'out'/'review.json'
-            path.write_bytes(b'original')
+            child = root/'child'
+            child.write_text("#!/bin/sh\ncat >/dev/null\nprintf original >out/review.json\n")
+            child.chmod(0o700)
             def validate(body):
                 path.write_bytes(b'replaced')
                 return body == b'original'
-            self.run_child(root, '/bin/true', artifact_name='review.json', validate_output=validate)
+            self.run_child(root, child, artifact_name='review.json', validate_output=validate)
             record = self.host.record_process.call_args.args[1]
             self.assertEqual(record['accepted_artifact'],
                 {'name':'review.json', 'sha256':hashlib.sha256(b'original').hexdigest()})
+
+    def test_existing_review_cannot_be_sealed_by_a_noop_worker(self):
+        self.host = Mock()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'out').mkdir()
+            artifact = root/'out/review.json'
+            artifact.write_text('prior evidence')
+            with self.assertRaisesRegex(FileExistsError,'reconciliation'):
+                self.run_child(root,'/bin/true',artifact_name='review.json',validate_output=lambda _:True)
+            self.assertEqual(artifact.read_text(),'prior evidence')
+            self.host.record_process.assert_not_called()
+            self.host.settle.assert_called_once_with('one',0,outcome='not_started')
 
     def test_amend_before_spawn_releases_slot_without_running_old_task(self):
         from agent_runtime.core import Store
