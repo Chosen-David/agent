@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -34,6 +35,7 @@ def main():
     if not targets:
         raise ValueError('packet contains no focused late exit with prior scientific evidence')
     replay = dict(signature='late-exit-displaces-focused-evidence',test='focused scientific summary after exit',
+                  fixture_path=os.path.relpath(args.packet.resolve(strict=True),args.output.resolve().parent),
                   fixture_sha256=hashlib.sha256(raw).hexdigest(),single_experiment_focus=targets,basis=packet['basis'])
     program = """import json,sys
 from agent_runtime.mission_views import evidence_index

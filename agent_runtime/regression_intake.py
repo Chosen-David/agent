@@ -24,6 +24,11 @@ def ingest(store, project, path):
     if (type(baseline['returncode']) is not int or baseline['returncode'] == 0 or
             baseline['reproduced'] is not True or type(candidate['returncode']) is not int):
         raise ValueError('require observed baseline reproduction and candidate exit')
+    if 'fixture_path' in replay:
+        fixture_path = (path.parent / replay['fixture_path']).resolve(strict=True)
+        with fixture_path.open('rb') as stream:
+            if hashlib.file_digest(stream,'sha256').hexdigest() != replay['fixture_sha256']:
+                raise ValueError('replay input differs from the pinned fixture')
     digest = hashlib.sha256(raw).hexdigest()
     key = project, replay['signature']
     fixture = replay['test'], replay['fixture_sha256']

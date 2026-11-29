@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -22,6 +23,14 @@ class ReplayIntake(unittest.TestCase):
             replay['candidate'].update(commit='3'*40,returncode=0)
             path.write_text(json.dumps(replay))
             self.assertTrue(ingest(Store(db),'p',path)['new_replay'])
+            fixture = folder/'packet.json'
+            fixture.write_text('{}')
+            replay.update(fixture_path='packet.json',fixture_sha256=hashlib.sha256(fixture.read_bytes()).hexdigest())
+            path.write_text(json.dumps(replay))
+            fixture.write_text('changed')
+            with self.assertRaisesRegex(ValueError,'pinned fixture'):
+                ingest(Store(db),'p',path)
+            del replay['fixture_path']
             replay['fixture_sha256']='f'*64
             path.write_text(json.dumps(replay))
             with self.assertRaisesRegex(ValueError,'fixture changed'):
