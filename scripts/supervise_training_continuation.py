@@ -20,7 +20,7 @@ from agent_runtime.mission_continuation import Continuations
 from agent_runtime.mission_experiments import bind_experiment,read_attempt
 from agent_runtime.mission_outcomes import start_fence
 from agent_runtime.mission_state import MissionGraph
-from agent_runtime.mission_views import compile_packet, session_input
+from agent_runtime.mission_views import compile_packet, read_view_snapshot, session_input
 from agent_runtime.native_opinion import NativeOpinionConsumer
 from agent_runtime.plan_review import sha
 from agent_runtime.research_workers import Admission,git
@@ -115,7 +115,9 @@ class TrainingHost:
         sent=False
         try:
             with closing(AppServer(self.profile['command'],ROOT,self.profile['timeout_seconds'])) as server:
-                packet = compile_packet(self.graph.snapshot(), focus=[node], role='primary')
+                with self.admission.store.transaction() as db:
+                    snapshot = read_view_snapshot(db, self.graph)
+                packet = compile_packet(snapshot, focus=[node], role='primary')
                 prompt=('You are assessing a possible handoff for the focused external training attempt. '
                         'The original producer owns this job. Inspect the mission constraints, open questions '
                         'and evidence. Choose continue if there is useful immediate work in scope, and describe '

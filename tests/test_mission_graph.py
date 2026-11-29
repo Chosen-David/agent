@@ -173,6 +173,26 @@ class MissionGraphTests(unittest.TestCase):
             digest=db.execute('SELECT verified_digest FROM mission_outcomes').fetchone()[0]
             self.assertEqual(len(digest),64)
 
+    def test_focused_primary_sees_mission_wide_reconciliation(self):
+        from agent_runtime.mission_continuation import Continuations
+        from agent_runtime.mission_views import compile_views, read_view_snapshot
+        graph = self.graph
+        graph.append('q','question','Open research question',links={},basis=(1,0))
+        outbox = Continuations(graph.store,'p','m')
+        intent = outbox.prepare('old', dict(basis=[1,1],task='wait',worktree='/tmp/test',commit='abc',
+            next_task='review',wake_condition='job done',nodes=[],completed=[],external_jobs=['job'],
+            evidence=[],unresolved=[],target_role='primary'))
+        outbox.arm(intent,'service')
+        outbox.record_incident(intent,'service',reason='unverified endpoint',recovery='verify original bytes',evidence='job')
+        with graph.store.transaction() as db:
+            snapshot = read_view_snapshot(db,graph)
+        packet, html = compile_views(snapshot,focus=['q'],role='primary')
+        self.assertEqual(packet['continuations'][0]['incidents'][0]['recovery'],'verify original bytes')
+        self.assertIn(packet['state_sha256'],html)
+        self.assertIn('verify original bytes',html)
+        executor,_ = compile_views(snapshot,focus=['q'],role='executor')
+        self.assertNotIn('continuations',executor)
+
     def test_training_cancelled_after_reuse_lookup_does_not_start_child(self):
         from unittest.mock import patch
         import sqlite3

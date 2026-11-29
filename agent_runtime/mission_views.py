@@ -77,7 +77,7 @@ def compile_packet(snapshot, *, focus, role):
     if experiments:
         packet['experiment_observations'] = {k:v for k,v in experiments.items() if k in selected}
     active = [h for h in snapshot.get('continuations', []) if h['state'] != 'consumed'
-              and (not focus or selected.intersection(h['nodes']))]
+              and (not focus or selected.intersection(h['nodes']) or (role == 'primary' and not h['nodes']))]
     if active:
         packet['continuations'] = active
     if 'outcome' in snapshot:
