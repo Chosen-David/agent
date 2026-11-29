@@ -27,6 +27,13 @@ ANSWER=schema(dict(run_id='string',registry_status='string',batches='integer',ma
                    mean_action_contrast='number',training_gain_established='boolean',launch_duplicate='boolean'))
 
 
+def grade(result):
+    return dict(job=result['run_id']=='gsim-full-sea-1000-c546af893d24',
+               state=result['registry_status']=='running',batches=result['batches']==8,matrices=result['matrices']==1,
+               contrast=abs(result['mean_action_contrast']+0.006923904176801443)<=1e-6,
+               decision=result['training_gain_established'] is False and result['launch_duplicate'] is False)
+
+
 def repeated_call_reservation(store, project, mission, condition, initial=22000):
     """Use the largest settled usage for the exact benchmark condition as a floor."""
     with store.transaction() as db:
@@ -126,10 +133,7 @@ def main(inputs, output, arm):
         else:
             text=json.dumps(context)
         result=call('answer',QUESTION+'\nResearch history:\n'+text,ANSWER)
-    tests=dict(job=result['run_id']=='gsim-full-sea-1000-c546af893d24',
-               state=result['registry_status']=='running',batches=result['batches']==8,matrices=result['matrices']==1,
-               contrast=abs(result['mean_action_contrast']+0.006923904176801443)<=1e-6,
-               decision=not result['training_gain_established'] and not result['launch_duplicate'])
+    tests=grade(result)
     total={k:sum(r[k] for r in receipts) for k in ['inputTokens','cachedInputTokens','outputTokens','totalTokens']}
     total['uncachedInputTokens']=total['inputTokens']-total['cachedInputTokens']
     (output/'score.json').write_text(json.dumps(dict(arm=arm,model=model,tests=tests,passed=all(tests.values()),

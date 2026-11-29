@@ -3,6 +3,11 @@ import argparse
 import html
 import json
 from pathlib import Path
+import sys
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from scripts.benchmark_context_recovery import grade
+from agent_runtime.plan_review import sha
 
 
 def collect(folder, *, seen_threads=None):
@@ -16,6 +21,12 @@ def collect(folder, *, seen_threads=None):
     for stage in stages:
         data=json.loads((folder/(stage+'.json')).read_text())
         receipt=data['receipt']
+        if receipt['response_sha256'] != sha(data['output']):
+            raise ValueError('archived output differs from native response digest')
+        if stage == 'answer':
+            tests = grade(data['output'])
+            if score['tests'] != tests or score['passed'] is not all(tests.values()):
+                raise ValueError('recorded grade differs from native answer')
         identity=receipt['identity']
         if identity['model_id']!=score['model'] or receipt['status']!='completed' or receipt['tools']:
             raise ValueError('native identity, completion or tool policy mismatch')

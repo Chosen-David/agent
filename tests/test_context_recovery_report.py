@@ -3,19 +3,21 @@ import json
 import tempfile
 import unittest
 
-from scripts.report_context_recovery import collect
+from scripts.report_context_recovery import collect, grade, sha
 
 
 class RecoveryReportTests(unittest.TestCase):
     def test_cumulative_snapshots_and_reset_bindings(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
+            answer=dict(run_id='wrong',registry_status='running',batches=8,matrices=1,
+                        mean_action_contrast=0,training_gain_established=False,launch_duplicate=False)
             def receipt(thread,inp,out):
-                return {'receipt':{'identity':{'model_id':'model','context_id':thread},'status':'completed',
+                return {'output':answer,'receipt':{'response_sha256':sha(answer),'identity':{'model_id':'model','context_id':thread},'status':'completed',
                                     'tools':[],'usage':{'total':{'inputTokens':inp,'cachedInputTokens':0,
                                                                  'outputTokens':out,'totalTokens':inp+out}}}}
             total={'inputTokens':20,'cachedInputTokens':0,'outputTokens':3,'totalTokens':23,'uncachedInputTokens':20}
-            (root/'score.json').write_text(json.dumps(dict(arm='D',model='model',usage=total)))
+            (root/'score.json').write_text(json.dumps(dict(arm='D',model='model',usage=total,tests=grade(answer),passed=False)))
             (root/'retrieve.json').write_text(json.dumps(receipt('one',6,1)))
             (root/'answer.json').write_text(json.dumps(receipt('one',20,3)))
             seen = set()
@@ -24,6 +26,11 @@ class RecoveryReportTests(unittest.TestCase):
                 collect(root, seen_threads=seen)
             self.assertEqual([row['totalTokens'] for row in rows],[7,16])
             score = json.loads((root/'score.json').read_bytes())
+            score['passed'] = True
+            (root/'score.json').write_text(json.dumps(score))
+            with self.assertRaisesRegex(ValueError,'grade differs'):
+                collect(root)
+            score['passed'] = False
             score['usage']['uncachedInputTokens'] -= 1
             (root/'score.json').write_text(json.dumps(score))
             with self.assertRaisesRegex(ValueError,'uncached'):
