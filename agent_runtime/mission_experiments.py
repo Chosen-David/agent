@@ -64,3 +64,55 @@ def reconcile(snapshot, database):
                 raise ValueError('training attempt no longer matches pinned request')
             observations[node['id']] = observed
     return observations
+
+
+def observe_exit(graph, database, node):
+    """Record one operational terminal observation; scientific validation stays separate."""
+    snapshot = graph.snapshot()
+    experiment = next((item for item in snapshot['nodes'] if item['id'] == node), None)
+    if not experiment or experiment['kind'] != 'experiment':
+        raise ValueError('unknown experiment')
+    ref = experiment['source']
+    attempt = read_attempt(database, ref['claim'], ref['owner'])
+    if attempt['reference'] != ref:
+        raise ValueError('registered experiment identity changed')
+    if not attempt['current'] and attempt['returncode'] is None:
+        raise ValueError('superseded attempt lacks a confirmed exit')
+    if attempt['recorded_status'] in ('running', 'claimed') or attempt['returncode'] is None:
+        return None
+    identity = 'exit-' + fingerprint(ref)
+    observation = dict(reference=ref, returncode=attempt['returncode'])
+    source = json.dumps(observation, sort_keys=True)
+    existing = next((item for item in snapshot['nodes'] if item['id'] == identity), None)
+    if existing:
+        if existing['links'] != {'observed_in': [node]} or existing['source'] != source:
+            raise ValueError('conflicting recorded terminal observation')
+        return existing['revision']
+    summary = f"Registered attempt exited with code {attempt['returncode']}. Scientific validation pending."
+    return graph.append(identity, 'evidence', summary, links={'observed_in': [node]},
+                        basis=snapshot['basis'], source=source)
+
+
+if __name__ == '__main__':
+    import argparse
+    import time
+    from .core import Store
+    from .mission_state import MissionGraph
+
+    parser = argparse.ArgumentParser(description='Observe an existing bound attempt and persist its exit in the research graph.')
+    for arg in ('ledger', 'catalog', 'project', 'mission', 'node'):
+        parser.add_argument(arg)
+    args = parser.parse_args()
+    ledger = Path(args.ledger).resolve(strict=True)
+    graph = MissionGraph(Store(ledger), args.project, args.mission)
+    while True:
+        try:
+            revision = observe_exit(graph, args.catalog, args.node)
+        except ValueError as error:
+            if str(error) != 'stale mission basis':
+                raise
+        else:
+            if revision is not None:
+                print(json.dumps(dict(node=args.node, revision=revision)), flush=True)
+                break
+        time.sleep(30)
