@@ -746,6 +746,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint','reconcile_endpoint','reconcile_retired_followup','await_retired_followup'])
     parser.add_argument('config',type=Path)
+    parser.add_argument('--config-sha256',help='require the original supervisor configuration across restarts')
     parser.add_argument('--followup-adapter',type=Path,help='trusted Python executor or pinned cpu-reproduction/v1 JSON policy')
     parser.add_argument('--followup-adapter-sha256',help='pin the approved executor bytes across retries')
     parser.add_argument('--guard',action='store_true',help='restart a crashed supervisor or retired follow-up observer within its deadline')
@@ -757,7 +758,11 @@ if __name__=='__main__':
         parser.error('CPU reproduction policies require --followup-adapter-sha256')
     folder=args.config.resolve().parent
     state_dir=args.service_state_dir.resolve(strict=True) if args.service_state_dir else folder
-    config=read(args.config)
+    config_bytes=args.config.read_bytes()
+    config_digest=hashlib.sha256(config_bytes).hexdigest()
+    if args.config_sha256 is not None and args.config_sha256 != config_digest:
+        parser.error('supervisor configuration changed since selection')
+    config=json.loads(config_bytes)
     if args.mode=='await_retired_followup':
         # The follow-up observer coexists with the original training supervisor.
         state_dir = state_dir/'retired-followup'
@@ -773,6 +778,9 @@ if __name__=='__main__':
             digest = args.followup_adapter_sha256 or hashlib.sha256(adapter.read_bytes()).hexdigest()
             command.extend(['--followup-adapter',str(adapter),'--followup-adapter-sha256',digest])
         identity=sha([config['project'],config['mission'],config['supervisor'],config['attempt'],command])
+        # Retain the existing crash-budget identity while pinning the exact bytes
+        # every child parses, including the adapter scope and admission settings.
+        command.extend(['--config-sha256',config_digest])
         code=guard_service(state_dir,identity,command,config['deadline_epoch'])
         sys.exit(code if code>=0 else 128-code)
     lock = (try_owner_lock(state_dir/'service-worker.lock')
