@@ -8,7 +8,8 @@ from pathlib import Path
 def collect(folder):
     score=json.loads((folder/'score.json').read_text())
     stages={'A':['answer'],'B':['compact','answer'],'C':['answer'],
-            'D':['retrieve','answer'],'E':['retrieve','answer']}[score['arm']]
+            'D':['retrieve','answer'],'E':['retrieve','answer'],
+            'literal-opinion':['answer'],'referenced-opinion':['answer']}[score['arm']]
     counters=['inputTokens','cachedInputTokens','outputTokens','totalTokens']
     prior={}
     rows=[]
@@ -33,6 +34,41 @@ def collect(folder):
     return score,rows
 
 
+def opinion_comparison(root):
+    from urllib.parse import quote
+    path = root/'opinion-reference-ablation'
+    if not path.is_dir():
+        return ''
+    protocol = json.loads((path/'protocol.json').read_text())
+    groups = {}
+    threads = set()
+    digest = None
+    details = []
+    for index, arm in enumerate(protocol['order'], 1):
+        folder = path/f'trial-{index}-{arm}'
+        score, rows = collect(folder)
+        row, = rows
+        if (row['thread'] in threads or score['arm'] != arm or score['model'] != protocol['model']
+                or digest is not None and score['inputs_sha256'] != digest):
+            raise ValueError('incompatible opinion trial or repeated session')
+        threads.add(row['thread'])
+        digest = score['inputs_sha256']
+        groups.setdefault(arm, []).append(row['inputTokens'])
+        href = quote((folder/'answer.json').relative_to(root).as_posix())
+        grade = quote((folder/'score.json').relative_to(root).as_posix())
+        details.append(f'<tr><td>{index}</td><td>{html.escape(arm)}</td><td>{row["inputTokens"]}</td>'
+                       f'<td>{row["cachedInputTokens"]}</td><td>{row["outputTokens"]}</td>'
+                       f'<td><a href="{grade}">{sum(score["tests"].values())}/6</a></td>'
+                       f'<td><a href="{href}">原生回执</a></td></tr>')
+    literal, referenced = (sum(groups[key])/len(groups[key]) for key in ('literal-opinion','referenced-opinion'))
+    return (f'<section><h2>审查意见按证据引用</h2><p>同一份 V5 恢复题，每次使用新线程。平均输入从 '
+            f'{literal:,.0f} 降至 {referenced:,.0f} Token，差值 {(1-referenced/literal):.1%}。'
+            '缓存命中未受控，无法由此确定费用降幅。</p><details><summary>逐次用量、评分与回执</summary>'
+            '<table><thead><tr><th>试次</th><th>表示方式</th><th>输入</th><th>缓存输入</th>'
+            '<th>输出</th><th>通过项</th><th>来源</th></tr></thead><tbody>'
+            + ''.join(details) + '</tbody></table></details></section>')
+
+
 def render(root):
     body=[]
     for folder in sorted(root.glob('trial-*')):
@@ -48,7 +84,7 @@ section{overflow-x:auto}td,th{padding:.5rem;text-align:right;border-bottom:1px s
 summary{cursor:pointer;font-weight:bold}</style><main><h1>V5 历史时点恢复</h1>
 <p>同一冻结快照、同一原生模型、同一组事实与决策问题。各阶段用量按服务端计数重算。D 的第二回合从同一线程累计值中扣除第一回合，E 的两次调用分别计费。</p>
 <section><table><thead><tr><th>试次</th><th>调用阶段</th><th>首次输入</th><th>最终调用总量</th><th>缓存输入</th><th>非缓存输入</th><th>输出</th><th>全程总量</th><th>通过项 / 6</th></tr></thead><tbody>"""+''.join(body)+"""</tbody></table></section>
-<details open><summary>解释范围</summary><p>A 读取基准内的完整证据历史。B 先生成摘要，C 使用既有结构化交接。D 按 ID 取证后在同一线程回答。E 按 ID 取证后重置线程，以稳定规则前缀重新加载合同。固定顺序、单一开发样例，缓存与任务难度均不能外推。选项返回的是恢复决策，本轮没有授予训练启动能力，因此只能评价重复启动意图。</p></details></main></html>"""
+<details open><summary>解释范围</summary><p>A 读取基准内的完整证据历史。B 先生成摘要，C 使用既有结构化交接。D 按 ID 取证后在同一线程回答。E 按 ID 取证后重置线程，以稳定规则前缀重新加载合同。固定顺序、单一开发样例，缓存与任务难度均不能外推。选项返回的是恢复决策，本轮没有授予训练启动能力，因此只能评价重复启动意图。</p></details>"""+opinion_comparison(root)+"""</main></html>"""
 
 
 if __name__=='__main__':
