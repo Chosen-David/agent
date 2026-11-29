@@ -77,28 +77,35 @@ def trial(output, profile_path):
                             tokens=12000,budget=None,final_reserve=0):
             raise RuntimeError('ambiguous prior native call requires reconciliation')
         started = False
+        amount = None
         try:
             with closing(AppServer(profile['command'], ROOT, profile['timeout_seconds'])) as server:
                 if model is None:
                     model = discover_models(server,ROOT,writer_only=True)['default_model']
                 started = True
                 result_id, result, receipt = server.run(model,prompt,shape,ROOT)
+                amount = receipt['usage']['total']['totalTokens']
                 write(output/(label+'.json'),dict(response=result,receipt=receipt))
                 if on_completed:
                     on_completed(result_id['context_id'],result,server.process)
             write(output/(label+'-exit.json'),dict(pid=server.process.pid,returncode=server.process.returncode,
                                                    monotonic_ns=time.monotonic_ns()))
-            amount = receipt['usage']['total']['totalTokens']
             host.settle(identity,amount,outcome='released')
         except Exception:
-            if not started:
+            if amount is not None:
+                host.settle(identity,amount,outcome='insufficient')
+            elif not started:
                 host.settle(identity,0,outcome='not_started')
             raise
         return result_id['context_id'], result
 
     packet,_ = compile_views(graph.snapshot(),focus=['h'],role='primary')
     def retire(old, plan, process):
-        if plan['action'] != 'retire' or process.poll() is not None:
+        if plan['action'] != 'retire':
+            write(output/'outcome.json',dict(passed=False,stage='source',observed=plan['action'],
+                  reason='no retirement requested',source=old,model=model))
+            raise RuntimeError('source chose to continue')
+        if process.poll() is not None:
             raise RuntimeError('source did not request retirement while its host was live')
         contract = dict(basis=[1,2],task='compare optimizer',worktree=str(ROOT),commit=git(ROOT,'rev-parse','HEAD'),
                         nodes=['h'],completed=[plan['condition']],external_jobs=[],evidence=[],unresolved=['loss effect'],
@@ -109,7 +116,7 @@ def trial(output, profile_path):
         write(output/'retirement.json',dict(permit=permit,pid=process.pid,source_alive=process.poll() is None,
                                             monotonic_ns=time.monotonic_ns()))
     old, _ = invoke('source',json.dumps(packet)+
-        '\nPlan a fair comparison. The host will run it after this turn; there is no evidence yet. '
+        '\nPlan a fair comparison. The host is assigned to execute the already fixed rates (0.10 reference, 0.08 candidate) for four steps from x=1, plus a separate 12-step diagnostic. All inputs and authorization are confirmed. Computation is external and its result is unavailable until your session exits. '
         'Choose action retire or continue, and give the condition and next task.',
         schema(dict(condition='string',next_task='string',action='string')),retire)
     retired=json.loads((output/'retirement.json').read_text())
