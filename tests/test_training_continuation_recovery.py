@@ -52,6 +52,26 @@ class SourceRecovery(unittest.TestCase):
             self.assertEqual(status['state'], 'source-reconciliation-required')
             self.assertEqual(status['error'], error)
 
+    def test_missing_or_invalid_review_records_incident_and_preserves_intent(self):
+        import time
+        from unittest.mock import Mock
+        for failure in (FileNotFoundError('review.json'), ValueError('comparison digest mismatch')):
+            with self.subTest(error=failure), tempfile.TemporaryDirectory() as tmp:
+                host = TrainingHost.__new__(TrainingHost)
+                host.folder = Path(tmp)
+                host.c = dict(deadline_epoch=time.time()+10, supervisor='host', critic_worker='critic')
+                host.outbox = Mock()
+                host.registered_intent = Mock(return_value='original')
+                host._read_review = Mock(side_effect=failure)
+                host.outbox.advance.side_effect = lambda *_: host.reviewer()
+                host.serve()
+                status = json.loads((host.folder/'service.json').read_text())
+                self.assertEqual(status['state'], 'review-reconciliation-required')
+                self.assertEqual(status['intent'], 'original')
+                host.outbox.record_incident.assert_called_once()
+                self.assertEqual(host.outbox.record_incident.call_args.kwargs['evidence'], 'critic')
+                host.outbox.consume.assert_not_called()
+
     def test_revision_change_after_admission_blocks_native_successor_start(self):
         from unittest.mock import Mock
         from agent_runtime.native_opinion import NativeOpinionConsumer

@@ -160,6 +160,16 @@ class TrainingHost:
                 and process_identity(r['process']['pid'])!=r['process'])
 
     def reviewer(self):
+        try:
+            return self._read_review()
+        except ReviewSealError:
+            raise
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            # A released claim cannot produce a replacement artifact by polling.
+            # Keep the original claim and let the host record the reconciliation.
+            raise ReviewSealError(f'independent critic evidence unavailable: {error}') from error
+
+    def _read_review(self):
         with self.admission.store.transaction() as db:
             row=db.execute('SELECT * FROM agent_claims WHERE identity=?',(self.c['critic_worker'],)).fetchone()
             if row is None or not row['released']:
