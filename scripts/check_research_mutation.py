@@ -7,6 +7,14 @@ from tempfile import TemporaryDirectory
 
 
 CASES = [
+    ('mission_intake','test_mission_intake',
+     'Intake.test_release_readiness_requires_current_verified_acceptance_and_matching_ref',
+     "if output.splitlines() != [release['commit']+'\\t'+ref]:",
+     'if False:', 'True is not false'),
+    ('mission_intake','test_mission_intake',
+     'Intake.test_release_readiness_requires_current_verified_acceptance_and_matching_ref',
+     'if current_acceptance(db,scope) != accepted:',
+     'if False:', 'True is not false'),
     ('native_opinion', 'test_opinion_context',
      'OpinionContext.test_bound_digest_does_not_excuse_invalid_successor_reply',
      "if response['disposition'] not in SCHEMA['properties']['disposition']['enum']:",
