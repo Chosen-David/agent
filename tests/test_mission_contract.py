@@ -1,3 +1,5 @@
+import hashlib
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -18,9 +20,13 @@ class MissionContractTests(unittest.TestCase):
         self.contract = {key: 'defined by user' for key in CONTRACT_FIELDS}
         self.contract['resource_authorization'] = 'approval-0'
 
-    def record(self, revision, approval, **changes):
+    def record(self, revision, approval, *, accepted=True, **changes):
+        body = json.dumps(self.contract | changes, sort_keys=True, ensure_ascii=False)
+        receipt = ('project', 'mission', revision, hashlib.sha256(body.encode()).hexdigest(), approval)
+        def verify(*submitted):
+            return accepted and receipt == submitted
         return record_contract(self.store, 'project', 'mission', self.contract | changes,
-                               expected_revision=revision, approval=approval)
+                               expected_revision=revision, approval=approval, verify_approval=verify)
 
     def test_concurrent_revision_and_lost_ack(self):
         self.assertEqual(self.record(0, 'initial'), 1)
@@ -36,6 +42,8 @@ class MissionContractTests(unittest.TestCase):
 
     def test_permissions_and_original_goal_survive_amendments(self):
         self.record(0, 'initial')
+        with self.assertRaises(PermissionError):
+            self.record(1, 'unregistered', accepted=False, required_research=[])
         for changes in ({'resource_authorization': 'more GPUs'}, {'original_goal': 'different'},
                         {'acceptance': []}):
             with self.assertRaises(ValueError):

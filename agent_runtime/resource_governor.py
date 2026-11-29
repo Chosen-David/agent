@@ -28,7 +28,7 @@ CONTRACT_FIELDS = frozenset({
 })
 
 
-def record_contract(store, project, mission, contract, *, expected_revision, approval):
+def record_contract(store, project, mission, contract, *, expected_revision, approval, verify_approval):
     """Trusted host entry point. Approval identifies the human-authorized change.
 
     Worker proposals must be reviewed by the host before invoking this operation.
@@ -48,6 +48,11 @@ def record_contract(store, project, mission, contract, *, expected_revision, app
         if not contract[key]:
             raise ValueError(f'empty required contract field: {key}')
     body = json.dumps(contract, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    # Host supplies this verifier out of band. A worker packet may supply only
+    # the receipt identifier, never the verifier or its trust roots.
+    digest = hashlib.sha256(body.encode('utf-8')).hexdigest()
+    if verify_approval(project, mission, expected_revision, digest, approval) is not True:
+        raise PermissionError('no verified approval for this exact mission amendment')
     with store.transaction() as db:
         binding = db.execute('SELECT authorization FROM research_missions WHERE project=? AND mission=?',
                              (project, mission)).fetchone()
