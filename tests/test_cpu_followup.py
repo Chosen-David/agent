@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -33,3 +35,41 @@ class CPUFollowupTests(unittest.TestCase):
                 if not changed:
                     self.assertEqual(json.loads(next(path.glob('*/result.json')).read_bytes()),42)
                 self.assertEqual(a.ensure_followup('key',proposal,binding),result)
+
+    def test_submitter_dies_before_ack_and_successor_joins_live_producer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root/'calculation.py'
+            script.write_text(
+                "import os,time\nfrom pathlib import Path\n"
+                "with open('launches','a') as f: print(os.getpid(),file=f)\n"
+                "while not Path('release').exists(): time.sleep(.01)\n"
+                "print(42)")
+            proposal = dict(task='original',instruction='calculate',evidence=['raw'])
+            setup = (
+                "import sys,time,os\nfrom pathlib import Path\n"
+                "from agent_runtime.cpu_followup import CPUReproduction,canonical,digest\n"
+                "root=Path(sys.argv[1]);script=root/'calculation.py'\n"
+                f"proposal={proposal!r}\n"
+                "adapter=CPUReproduction(root,proposal,script,digest(script.read_bytes()),digest(canonical(42)),10)\n"
+                "binding=adapter.authorize_followup(proposal)\n"
+                "def ensure(): return adapter.ensure_followup('original',proposal,binding)\n")
+            def host(code):
+                return subprocess.run([sys.executable,'-c',setup+code,str(root)],
+                                      cwd=Path(__file__).resolve().parents[1],timeout=15)
+            crash = host("from unittest.mock import patch\n"
+                         "with patch('agent_runtime.cpu_followup.threading.Thread.start',"
+                         "side_effect=lambda:os._exit(73)): ensure()\n")
+            self.assertEqual(crash.returncode,73)
+            target = root/digest(canonical(proposal))
+            limit = time.monotonic()+5
+            while not (target/'launches').exists() and time.monotonic()<limit:
+                time.sleep(.01)
+            self.assertTrue((target/'launches').exists())
+            successor = host("assert ensure() is None\n"
+                             "target=root/digest(canonical(proposal));(target/'release').touch()\n"
+                             "result=ensure()\nwhile result is None: time.sleep(.01);result=ensure()\n"
+                             "assert adapter.verify_followup('original',proposal,binding,result)\n")
+            self.assertEqual(successor.returncode,0)
+            receipt = json.loads((target/'receipt.json').read_bytes())
+            self.assertEqual((target/'launches').read_text().splitlines(),[str(receipt['producer_pid'])])
