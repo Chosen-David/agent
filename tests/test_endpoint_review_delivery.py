@@ -71,6 +71,13 @@ class EndpointDelivery(unittest.TestCase):
                              reconcile=host.reconcile_review_dispatch),'dispatched')
             self.assertEqual(restarted.observe(root,sample,dispatch=duplicate),'dispatched')
             self.assertEqual(host.reviewer()['critic_review'],review)
+            host.c.update(contract=dict.fromkeys(CONTRACT_FIELDS,'grant'),contract_approval=dict(id='grant',
+                sha256=hashlib.sha256(json.dumps(dict.fromkeys(CONTRACT_FIELDS,'grant'),sort_keys=True).encode()).hexdigest()))
+            with patch.object(host,'attempt',return_value=dict(recorded_status='awaiting-validation',returncode=0)):
+                self.assertEqual(host.dispatch_endpoint(),'dispatched')
             target.write_text(json.dumps(dict(review,continuation_prompt='different')))
+            with patch.object(host,'attempt',return_value=dict(recorded_status='awaiting-validation',returncode=0)):
+                with self.assertRaisesRegex(ReviewSealError,'digest'):
+                    host.dispatch_endpoint()
             with self.assertRaisesRegex(ReviewSealError,'digest'):
                 host.reviewer()

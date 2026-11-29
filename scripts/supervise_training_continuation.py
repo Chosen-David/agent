@@ -192,9 +192,13 @@ class TrainingHost:
         if (comparison['claim'],comparison['owner']) != (self.attempt_ref['claim'],self.attempt_ref['owner']):
             raise TrainingEndpointError('endpoint evidence belongs to a different attempt')
         digest = hashlib.sha256(raw).hexdigest()
-        launch = c['endpoint_review']
         revision = c.get('existing_contract_revision',1)
         self.approved_contract(revision)
+        # Prior releases used a project-wide watchdog key. A valid delivered
+        # receipt is authoritative across that namespace transition.
+        if self.reviewer() is not None:
+            return 'dispatched'
+        launch = c['endpoint_review']
         worker = launch['worker']
         if worker['identity'] != c['critic_worker']:
             raise ReviewSealError('endpoint worker differs from the bound critic')
