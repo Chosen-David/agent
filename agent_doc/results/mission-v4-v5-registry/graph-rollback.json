@@ -85,5 +85,84 @@
       }
     },
     "scope": "Existing host research ledger rows only. The project ceiling table contained zero rows. No resource allocation, settlement or job execution in this drill."
+  },
+  "resource_settlement_replay": {
+    "scope": "Synthetic, isolated SQLite control-plane fixture. Charges supplied by the fixture, no model or GPU job. Project-level limit, unbound mission.",
+    "project_ceiling": 100,
+    "attempted_after_rollback": [
+      {
+        "request": 64,
+        "accepted": false
+      },
+      {
+        "request": 63,
+        "accepted": true
+      }
+    ],
+    "observations": [
+      {
+        "stage": "reserve",
+        "commit": "92b4eaf8d7517b8c234fd18c1d79234422199615",
+        "usage": [
+          {
+            "identity": "fixture-1",
+            "parent": null,
+            "mission": null,
+            "cycle": "fixture",
+            "released": 0,
+            "phase": "reserved",
+            "measured": null,
+            "active_reservation": 80,
+            "uncertain_estimate": 0
+          }
+        ]
+      },
+      {
+        "stage": "settle",
+        "commit": "34af09f400d9288becc24c40024bc15a652ee7f5",
+        "usage": [
+          {
+            "identity": "fixture-1",
+            "parent": null,
+            "mission": null,
+            "cycle": "fixture",
+            "released": 1,
+            "phase": "settled",
+            "measured": 37,
+            "active_reservation": 0,
+            "uncertain_estimate": 0
+          }
+        ]
+      },
+      {
+        "stage": "rollback",
+        "commit": "92b4eaf8d7517b8c234fd18c1d79234422199615",
+        "usage": [
+          {
+            "identity": "fixture-1",
+            "parent": null,
+            "mission": null,
+            "cycle": "fixture",
+            "released": 1,
+            "phase": "settled",
+            "measured": 37,
+            "active_reservation": 0,
+            "uncertain_estimate": 0
+          },
+          {
+            "identity": "fixture-2",
+            "parent": null,
+            "mission": null,
+            "cycle": "fixture",
+            "released": 0,
+            "phase": "reserved",
+            "measured": null,
+            "active_reservation": 63,
+            "uncertain_estimate": 0
+          }
+        ]
+      }
+    ],
+    "probe_sha256": "1c1bcaeecee74eaee2ce11358402d22fb3a8b189a9526b0603a35644197d5203"
   }
 }
