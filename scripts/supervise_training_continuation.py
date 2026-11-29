@@ -95,14 +95,16 @@ class TrainingHost:
                     start_fence=start_fence(self.admission.store,*self.scope,bound_revision=1))
                 known_usage=receipt['usage']['total']['totalTokens']
                 source=identity['context_id']
-                atomic_json(self.folder/'source.json',dict(native=receipt,answer=answer,process=process_identity(server.process.pid)))
+                source_record = dict(native=receipt,answer=answer,process=process_identity(server.process.pid))
                 if answer['action'].strip().lower()!='retire':
+                    atomic_json(self.folder/'source.json', source_record)
                     raise RuntimeError('source declined physical retirement')
                 contract=dict(basis=list(self.graph.snapshot()['basis']),task='wait for reviewed endpoint',
                     worktree=str(ROOT),commit=git(ROOT,'rev-parse','HEAD'),nodes=[node],completed=['adopted live producer identity'],
                     external_jobs=[self.attempt_ref['claim']],evidence=[self.attempt_ref['request_sha256']],
                     unresolved=['formal outcome and independent limitations'],next_task=answer['next_task'],
                     wake_condition='original job exited successfully and original critic receipt verified',target_role='primary')
+                atomic_json(self.folder/'source.json', dict(source_record, continuation=contract))
                 intent=self.outbox.prepare(source,contract)
                 atomic_json(self.folder/'intent.json',dict(intent=intent,source=source))
                 for _ in range(60):
@@ -185,15 +187,21 @@ class TrainingHost:
         path = self.folder/'source.json'
         if not path.exists():
             return None
-        source = read(path)['native']['identity']['context_id']
+        record = read(path)
+        source = record['native']['identity']['context_id']
         with self.admission.store.transaction() as db:
             row = db.execute("""SELECT intent,contract FROM mission_continuations
                 WHERE project=? AND mission=? AND source=?""", (*self.scope, source)).fetchone()
         if row is None:
-            return None
-        contract = json.loads(row['contract'])
+            contract = record.get('continuation')
+            if not contract or record['answer']['action'].strip().lower() != 'retire' or not self.source_stopped(source):
+                return None
+        else:
+            contract = json.loads(row['contract'])
         if contract['external_jobs'] != [self.attempt_ref['claim']] or contract['evidence'] != [self.attempt_ref['request_sha256']]:
             raise ValueError('unexpected source continuation binding')
+        if row is None:
+            return self.outbox.prepare(source, contract)
         return row['intent']
 
     def serve(self):
