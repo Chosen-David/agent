@@ -23,7 +23,7 @@ def compile_views(snapshot, *, focus, role):
     pending = list(selected)
     incoming = {}
     for item in nodes.values():
-        for relation in ('supports', 'contradicts', 'about', 'revises'):
+        for relation in ('supports', 'contradicts', 'about', 'revises', 'observed_in'):
             for target in item['links'].get(relation, []):
                 incoming.setdefault(target, []).append(item['id'])
     while pending:
@@ -37,7 +37,8 @@ def compile_views(snapshot, *, focus, role):
     identity = dict(project=snapshot['project'], mission=snapshot['mission'],
                     basis=snapshot['basis'], state_sha256=state_hash)
     packet = dict(identity, role=role, contract=snapshot['contract'], focus=list(focus),
-                  frontier=snapshot['frontier'], nodes=[n for k, n in nodes.items() if k in selected])
+                  frontier=snapshot['frontier'], prior_contract_decisions=snapshot['prior_contract_decisions'],
+                  nodes=[n for k, n in nodes.items() if k in selected])
     def escape(value):
         return html.escape(str(value), quote=True)
     def details(title, body):
@@ -59,3 +60,34 @@ dt{{font-weight:600}}dd{{margin:0 0 .5rem}}footer{{overflow-wrap:anywhere}}</sty
 <h2>Research graph</h2>{''.join(articles)}</main>
 <footer>State revision {escape(snapshot['basis'])} · SHA-256 {state_hash}</footer></html>"""
     return packet, document
+
+
+def main():
+    """Read an existing ledger without creating or migrating any host tables."""
+    import argparse
+    from contextlib import closing
+    from pathlib import Path
+    import sqlite3
+    from .mission_state import MissionGraph
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('database', type=Path)
+    parser.add_argument('project')
+    parser.add_argument('mission')
+    parser.add_argument('--role', required=True, choices=('primary', 'executor', 'critic'))
+    parser.add_argument('--focus', action='append', default=[])
+    parser.add_argument('--format', choices=('packet', 'html', 'both'), default='packet')
+    args = parser.parse_args()
+    uri = args.database.resolve(strict=True).as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.execute('BEGIN')
+        snapshot = MissionGraph(None, args.project, args.mission).read_snapshot(db)
+    packet, document = compile_views(snapshot, focus=args.focus, role=args.role)
+    if args.format == 'html':
+        print(document)
+    else:
+        print(_encoded(packet if args.format == 'packet' else dict(packet=packet, html=document)))
+
+
+if __name__ == '__main__':
+    main()

@@ -37,6 +37,14 @@ class MissionGraphTests(unittest.TestCase):
         self.assertEqual(state['frontier'], ['q', 'h2'])
         self.assertEqual(state['nodes'][4]['links']['contradicts'], ['h1'])
         self.assertEqual(state['basis'], (1, 6))
+        revised = dict(state['contract'], scope='recheck with changed experimental protocol')
+        record_contract(g.store, 'p', 'm', revised, expected_revision=1, approval='second',
+                        verify_approval=lambda *args: True)
+        after = restored.snapshot()
+        self.assertIn('h1', after['frontier'])
+        self.assertEqual(after['prior_contract_decisions'], ['d'])
+        self.assertEqual(after['nodes'][4]['links']['contradicts'], ['h1'])
+        self.assertEqual(restored.append('d', 'decision', 'reject h1', **args), 6)
 
     def test_concurrent_writers_and_invalid_reference_roll_back(self):
         def submit(node):
@@ -66,3 +74,7 @@ class MissionGraphTests(unittest.TestCase):
         self.assertIn(packet['state_sha256'], document)
         self.assertNotIn('<script>old', document)
         self.assertIn('unrelated', document)
+        g.append('inconclusive', 'evidence', 'outcome pending', links={'observed_in': ['e']},
+                 source='registry:ungraded', basis=(1, 5))
+        by_experiment, _ = compile_views(g.snapshot(), focus=['e'], role='executor')
+        self.assertIn('inconclusive', [n['id'] for n in by_experiment['nodes']])

@@ -88,19 +88,26 @@ class MissionGraph:
 
     def snapshot(self):
         with self.store.transaction() as db:
-            contract_revision, contract = self._contract(db)
-            nodes = []
-            frontier = {}
-            for rev, version, node, kind, payload in db.execute("""SELECT revision,contract_revision,
-                    node,kind,payload FROM mission_graph_events WHERE project=? AND mission=?
-                    ORDER BY revision""", self.scope):
-                entry = json.loads(payload)
-                nodes.append(dict(entry, revision=rev, contract_revision=version, id=node, kind=kind))
-                if kind in ('question', 'hypothesis'):
-                    frontier[node] = True
-                if kind == 'decision':
-                    for target in entry['links']['about']:
-                        frontier[target] = entry['action'] != 'prune'
-            return dict(project=self.scope[0], mission=self.scope[1], contract=json.loads(contract),
-                        basis=(contract_revision, len(nodes)), nodes=nodes,
-                        frontier=[key for key, active in frontier.items() if active])
+            return self.read_snapshot(db)
+
+    def read_snapshot(self, db):
+        """Read from an existing transaction, including a mode=ro connection."""
+        contract_revision, contract = self._contract(db)
+        nodes = []
+        frontier = {}
+        prior_decisions = []
+        for rev, version, node, kind, payload in db.execute("""SELECT revision,contract_revision,
+                node,kind,payload FROM mission_graph_events WHERE project=? AND mission=?
+                ORDER BY revision""", self.scope):
+            entry = json.loads(payload)
+            nodes.append(dict(entry, revision=rev, contract_revision=version, id=node, kind=kind))
+            if kind in ('question', 'hypothesis'):
+                frontier[node] = True
+            if kind == 'decision' and version != contract_revision:
+                prior_decisions.append(node)
+            elif kind == 'decision':
+                for target in entry['links']['about']:
+                    frontier[target] = entry['action'] != 'prune'
+        return dict(project=self.scope[0], mission=self.scope[1], contract=json.loads(contract),
+                    basis=(contract_revision, len(nodes)), nodes=nodes, prior_contract_decisions=prior_decisions,
+                    frontier=[key for key, active in frontier.items() if active])
