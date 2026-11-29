@@ -430,9 +430,21 @@ class TrainingHost:
     def reconcile_retired_followup(self):
         """Recover the task from an acknowledged native successor, with no new invocation."""
         marker = self.folder/'intent.json'
-        if not marker.exists():
-            return 'waiting-for-source'
-        binding = read(marker)
+        if marker.exists():
+            binding = read(marker)
+        else:
+            # A source can die after SQLite commits prepare and before publishing
+            # the marker. Only look up its existing row; this observer never prepares one.
+            source_path = self.folder/'source.json'
+            if not source_path.exists():
+                return 'waiting-for-source'
+            source = read(source_path)['native']['identity']['context_id']
+            with self.admission.store.transaction() as db:
+                existing = db.execute('SELECT intent FROM mission_continuations WHERE project=? AND mission=? AND source=?',
+                                      (*self.scope,source)).fetchone()
+            if existing is None:
+                return 'waiting-for-source'
+            binding = dict(source=source,intent=existing['intent'])
         key = binding['intent']
         with self.admission.store.transaction() as db:
             row = db.execute("""SELECT source,session,contract,state,receipt,supervisor

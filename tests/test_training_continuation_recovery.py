@@ -86,6 +86,11 @@ class SourceRecovery(unittest.TestCase):
             with host.admission.store.transaction() as db:
                 db.execute("UPDATE mission_continuations SET contract=?", (json.dumps(
                     dict(external_jobs=['job'],basis=[1,0])),))
+            (host.folder/'intent.json').unlink()
+            source_path = host.folder/'source.json'
+            source_path.write_text(json.dumps(dict(native=dict(identity=dict(context_id='unrelated')))))
+            self.assertEqual(host.reconcile_retired_followup(),'waiting-for-source')
+            source_path.write_text(json.dumps(dict(native=dict(identity=dict(context_id='source')))))
             host.followup_adapter = object()
             host.advance_verified_task = Mock(return_value='awaiting-authorization')
             self.assertEqual(host.reconcile_retired_followup(),
