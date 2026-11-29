@@ -35,6 +35,9 @@ class ResearchHandoff:
                  json_extract(receipt,'$.evidence'),json_extract(receipt,'$.disposition'),'proposed'
           FROM research_opinion_consumption AS c WHERE receipt IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM research_followup_tasks AS f WHERE f.task=c.intent);
+        CREATE TABLE IF NOT EXISTS research_followup_contracts(
+          task TEXT PRIMARY KEY REFERENCES research_followup_tasks(task), project TEXT NOT NULL,
+          revision INTEGER NOT NULL, approval TEXT NOT NULL, contract_sha256 TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS research_followup_results(
           task TEXT PRIMARY KEY, binding TEXT NOT NULL, receipt TEXT);
         CREATE TABLE IF NOT EXISTS research_services(
@@ -137,10 +140,23 @@ class ResearchHandoff:
                 outcomes[task] = self._consume_opinion(spec,opinion,host) if verified is True else 'stale-opinion'
         return outcomes
 
-    def record_verified_followup(self, key, mission, review, response):
+    def record_verified_followup(self, key, mission, review, response, *, contract):
         """Register an authenticated host decision before acknowledging delivery."""
+        revision = contract['revision']
+        digest = contract['contract_sha256']
+        if (type(revision) is not int or revision < 1 or not contract['project']
+                or not contract['approval'] or len(digest) != 64
+                or any(c not in '0123456789abcdef' for c in digest)):
+            raise ValueError('invalid follow-up contract binding')
+        fields = (key,contract['project'],revision,contract['approval'],digest)
         with self.db:
             self._record_followup(key, mission, review, response)
+            self.db.execute("""INSERT INTO research_followup_contracts VALUES(?,?,?,?,?)
+                ON CONFLICT(task) DO NOTHING""",fields)
+            row = self.db.execute("""SELECT task,project,revision,approval,contract_sha256
+                FROM research_followup_contracts WHERE task=?""",(key,)).fetchone()
+            if tuple(row) != fields:
+                raise ValueError('follow-up contract binding changed')
 
     def _record_followup(self, key, mission, review, response):
         fields = (key, mission, review, response['next_task'],
@@ -170,6 +186,12 @@ class ResearchHandoff:
             proposal = dict(row)
             proposal.pop('state')
             proposal['evidence'] = json.loads(proposal['evidence'])
+            contract = self.db.execute("""SELECT project,revision,approval,contract_sha256
+                FROM research_followup_contracts WHERE task=?""",(task,)).fetchone()
+            if contract:
+                proposal['contract'] = dict(contract)
+            elif proposal['review'] == 'endpoint:'+task:
+                return 'awaiting-contract-reconciliation'
             # An opinion or a free-text next step cannot confer a capability.
             binding = host.authorize_followup(proposal)
             if not isinstance(binding,dict) or not binding:

@@ -23,14 +23,23 @@ class HandoffIntegration(unittest.TestCase):
         self.launch=self.root/'launched'
     def test_endpoint_delivery_replay_preserves_execution_state_and_identity(self):
         reply = dict(next_task='compare the paired outcomes', evidence=['paired'], disposition='adapt')
-        self.h.record_verified_followup('key','mission','endpoint:key',reply)
+        contract = dict(project='p',revision=1,approval='ticket',contract_sha256='a'*64)
+        self.h.record_verified_followup('key','mission','endpoint:key',reply,contract=contract)
         with self.h.db:
             self.h.db.execute("UPDATE research_followup_tasks SET state='dispatched' WHERE task='key'")
         reopened = ResearchHandoff(self.h.path)
         self.addCleanup(reopened.db.close)
-        reopened.record_verified_followup('key','mission','endpoint:key',reply)
+        reopened.record_verified_followup('key','mission','endpoint:key',reply,contract=contract)
         with self.assertRaisesRegex(ValueError, 'already bound'):
-            reopened.record_verified_followup('key','mission','endpoint:key',dict(reply,next_task='different'))
+            reopened.record_verified_followup('key','mission','endpoint:key',dict(reply,next_task='different'),contract=contract)
+        with self.assertRaisesRegex(ValueError, 'contract binding changed'):
+            reopened.record_verified_followup('key','mission','endpoint:key',reply,contract=dict(contract,revision=2))
+        from unittest.mock import Mock
+        host = Mock()
+        host.authorize_followup.return_value = None
+        self.assertEqual(reopened.advance_followup('key',host),'awaiting-authorization')
+        self.assertEqual(host.authorize_followup.call_args.args[0]['contract'],contract)
+        host.ensure_followup.assert_not_called()
         rows = reopened.db.execute('SELECT instruction,state FROM research_followup_tasks').fetchall()
         self.assertEqual([tuple(row) for row in rows], [(reply['next_task'],'dispatched')])
 

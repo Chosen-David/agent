@@ -254,7 +254,10 @@ class TrainingHost:
             raise SuccessorReconciliationError('standalone successor receipt failed verification')
         handoff = ResearchHandoff(self.c['catalog'])
         with closing(handoff.db):
-            handoff.record_verified_followup(key,self.scope[1],'endpoint:'+key,response)
+            approval = self.c['contract_approval']
+            handoff.record_verified_followup(key,self.scope[1],'endpoint:'+key,response,
+                contract=dict(project=self.scope[0],revision=revision,approval=approval['id'],
+                              contract_sha256=approval['sha256']))
         atomic_json(self.folder/'endpoint-consumption.json',dict(key=key,response=response,
                     contract_revision=revision,attempt=self.attempt_ref))
         return 'consumed'
