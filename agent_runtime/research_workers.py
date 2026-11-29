@@ -1,6 +1,7 @@
 """Inspect two host-assigned research worktrees before admitting parallel writes."""
 from contextlib import nullcontext
 import argparse
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -142,12 +143,15 @@ class Admission:
 
 
 def run_native_worker(admission, worker, *, codex, project, cycle, primary,
-                      budget, tokens, final_reserve, root, basis, request, objective, validate_output, reconcile_failure=None, mission=None):
+                      budget, tokens, final_reserve, root, basis, request, objective, validate_output, reconcile_failure=None, mission=None, artifact_name=None):
     """Run from the durable host, with an already admitted primary and trusted bindings."""
     from .handoff_basis import basis_context
 
     if not callable(validate_output):
         raise ValueError('host artifact validator required')
+    if artifact_name is not None and (not isinstance(artifact_name, str) or
+            Path(artifact_name).name != artifact_name or artifact_name in ('', '.', '..')):
+        raise ValueError('expected an artifact filename in the worker output directory')
     packet = basis_context(root, basis, request)
     prompt = json.dumps({'task': worker['task'], 'objective': objective,
                          'worktree': worker['worktree'], 'output': worker['output'],
@@ -207,7 +211,18 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
             admission.settle(identity, used, outcome='failed')
         return process.returncode
     try:
-        accepted = validate_output(output) is True
+        if artifact_name is None:
+            accepted = validate_output(output) is True
+        else:
+            artifact = output / artifact_name
+            if artifact.resolve(strict=True).parent != output or artifact.is_symlink():
+                raise ValueError('artifact outside bound output')
+            body = artifact.read_bytes()
+            accepted = validate_output(body) is True
+            if accepted:
+                admission.record_process(identity, dict(record, returncode=process.returncode,
+                    accepted_artifact=dict(name=artifact_name, sha256=hashlib.sha256(body).hexdigest())))
+
     except Exception:
         admission.settle(identity, used, outcome='insufficient')
         raise

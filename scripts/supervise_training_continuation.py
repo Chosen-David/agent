@@ -134,7 +134,11 @@ class TrainingHost:
             if (row['project'],row['mission'],row['cycle'],row['outcome'])!=(*self.scope,self.attempt_ref['run_id'],'accepted'):
                 raise ValueError('independent critic binding or terminal outcome changed')
             target=Path(json.loads(row['binding'])['output'])/'review.json'
-            review=read(target)
+            review_bytes = target.read_bytes()
+            seal = json.loads(row['process_record'] or '{}').get('accepted_artifact')
+            if seal != dict(name=target.name, sha256=hashlib.sha256(review_bytes).hexdigest()):
+                raise ValueError('independent critic receipt lacks matching accepted content digest')
+            review=json.loads(review_bytes)
             data=Path(self.c['comparison']).read_bytes()
             if review['source_sha256']!=hashlib.sha256(data).hexdigest():
                 raise ValueError('critic reviewed a different comparison')

@@ -35,6 +35,22 @@ class Settlement(unittest.TestCase):
                 else:
                     self.host.settle.assert_not_called()
 
+    def test_validator_seals_exact_bytes_even_if_path_changes(self):
+        import hashlib
+        self.host = Mock()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'out').mkdir()
+            path = root/'out'/'review.json'
+            path.write_bytes(b'original')
+            def validate(body):
+                path.write_bytes(b'replaced')
+                return body == b'original'
+            self.run_child(root, '/bin/true', artifact_name='review.json', validate_output=validate)
+            record = self.host.record_process.call_args.args[1]
+            self.assertEqual(record['accepted_artifact'],
+                {'name':'review.json', 'sha256':hashlib.sha256(b'original').hexdigest()})
+
     def test_output_collision_before_process_creation(self):
         self.host = Mock()
         with tempfile.TemporaryDirectory() as tmp:
