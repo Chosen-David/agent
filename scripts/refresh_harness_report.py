@@ -89,8 +89,20 @@ def render(ledger, catalog, scopes, trials):
                 figures.append(f'<figure><a href="{filename}"><img style="width:100%" src="{filename}" '
                                f'alt="{caption}"></a><figcaption>{caption} 证据 <code>{key}</code> · '
                                f'<code>{digest[:12]}</code></figcaption></figure>')
-            latest = ''.join(f"<li><code>{escape(n['id'])}</code> · {escape(n['summary'])}</li>"
-                             for n in evidence[-3:])
+            recent_rows = []
+            for node in evidence[-3:]:
+                source = node['source']
+                if isinstance(source,str):
+                    for root,label in ((ROOT,'Agent 仓库'),(Path.home()/'agent_doc','工作区 agent_doc')):
+                        if Path(source).is_relative_to(root):
+                            source = f"{label} / {Path(source).relative_to(root)}"
+                            break
+                else:
+                    source = json.dumps(source,ensure_ascii=False,sort_keys=True)
+                recent_rows.append(f"<li><details><summary><code>{escape(node['id'])}</code></summary>"
+                                   f"<p>{escape(node['summary'])}</p><p>证据来源 <code>{escape(source)}</code></p>"
+                                   "</details></li>")
+            latest = ''.join(recent_rows)
             decision = next((n for n in reversed(snap['nodes']) if n['kind']=='decision'),None)
             decision_html = ''
             if decision:
