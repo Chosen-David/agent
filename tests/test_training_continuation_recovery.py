@@ -89,6 +89,7 @@ class SourceRecovery(unittest.TestCase):
         host = TrainingHost.__new__(TrainingHost)
         host.scope = ('project','mission')
         host.c = dict(cycle='c',contract=dict(acceptance='target'))
+        host.approved_contract = Mock(return_value=host.c['contract'])
         host.admission = Mock()
         from contextlib import nullcontext
         db = Mock()
@@ -102,6 +103,24 @@ class SourceRecovery(unittest.TestCase):
         db.execute.return_value.fetchone.return_value = dict(contract=json.dumps(dict(contract,successor_context_version=1)))
         self.assertEqual(host.spec('new'),dict(legacy,handoff=contract))
         self.assertEqual(db.execute.call_args.args[1],('project','mission','new'))
+
+    def test_same_revision_configuration_drift_rejected(self):
+        import hashlib
+        from scripts.supervise_training_continuation import SuccessorReconciliationError
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp)/'ledger')
+            host = TrainingHost.__new__(TrainingHost)
+            host.admission = Admission(store)
+            host.scope = ('p','m')
+            authorize(store,*host.scope,'goal-driven','ticket')
+            body = dict.fromkeys(CONTRACT_FIELDS,'ticket')
+            record_contract(store,*host.scope,body,expected_revision=0,approval='grant',verify_approval=lambda *_:True)
+            digest = hashlib.sha256(json.dumps(body,sort_keys=True).encode()).hexdigest()
+            host.c = dict(contract=body,contract_approval=dict(id='grant',sha256=digest))
+            self.assertEqual(host.approved_contract(1),body)
+            host.c['contract'] = dict(body,acceptance='changed')
+            with self.assertRaisesRegex(SuccessorReconciliationError,'approved mission revision'):
+                host.approved_contract(1)
 
     def test_restarted_claimed_successor_requires_existing_receipt(self):
         import time

@@ -44,6 +44,10 @@ class ReviewSealError(ValueError):
     pass
 
 
+class SuccessorReconciliationError(RuntimeError):
+    """The successor binding must be reconciled before consuming this intent."""
+
+
 class TrainingEndpointError(RuntimeError):
     """The pinned training attempt cannot supply a validated successful endpoint."""
 
@@ -215,11 +219,23 @@ class TrainingHost:
             raise TrainingEndpointError(f"training ended with status={attempt['recorded_status']} returncode={attempt['returncode']}")
         return self.reviewer() is not None
 
+    def approved_contract(self, revision):
+        with self.admission.store.transaction() as db:
+            row = db.execute("""SELECT body,approval FROM mission_contract_versions
+                WHERE project=? AND mission=? AND revision=?""", (*self.scope,revision)).fetchone()
+        approved = self.c['contract_approval']
+        if row is not None:
+            body = json.loads(row['body'])
+            if (row['approval'] == approved['id'] and hashlib.sha256(row['body'].encode()).hexdigest()
+                    == approved['sha256'] and body == self.c['contract']):
+                return body
+        raise SuccessorReconciliationError('supervisor contract differs from the approved mission revision')
+
     def evidence(self,spec):
         reviewed=self.reviewer()
         if reviewed is None:
             raise ValueError('critic evidence unavailable')
-        return dict(reviewed,mission_contract=self.c['contract'],attempt=self.attempt_ref)
+        return dict(reviewed,mission_contract=self.approved_contract(spec['contract_revision']),attempt=self.attempt_ref)
 
     def spec(self, intent):
         with self.admission.store.transaction() as db:
@@ -229,8 +245,8 @@ class TrainingHost:
             raise ValueError('missing bound continuation')
         contract = json.loads(row['contract'])
         spec = dict(opinion_mission=self.scope[1],task='continue independently reviewed training',
-                    cycle=self.c['cycle'],contract=self.c['contract']['acceptance'],
-                    contract_revision=self.c.get('existing_contract_revision', 1))
+                    cycle=self.c['cycle'],contract=self.approved_contract(contract['basis'][0])['acceptance'],
+                    contract_revision=contract['basis'][0])
         # Existing intent receipts commit to the original packet digest.
         version = contract.get('successor_context_version')
         if version is not None:
@@ -248,7 +264,7 @@ class TrainingHost:
             raise ValueError('supervisor configuration differs from the continuation contract revision')
         response=self.consumer.ensure_opinion_consumption(intent,spec,self.evidence(spec)['critic_review'])
         if response is None:
-            raise RuntimeError('original successor invocation requires reconciliation')
+            raise SuccessorReconciliationError('original successor invocation requires reconciliation')
         return response['consumer_session']
 
     def lookup_session(self, intent):
@@ -302,6 +318,13 @@ class TrainingHost:
                             return self.consumer.verify_opinion_consumption(key,self.spec(intent),self.evidence(self.spec(intent))['critic_review'],response)
                         self.outbox.consume(intent,r['consumer_session'],r,verify)
                         state='consumed'
+                except SuccessorReconciliationError as error:
+                    self.outbox.record_incident(intent,self.c['supervisor'],reason=str(error),
+                        recovery='Verify the approved contract and reconcile the original native invocation.',
+                        evidence=intent)
+                    status.update(intent=intent,state='successor-reconciliation-required',reason=str(error))
+                    atomic_json(self.folder/'service.json',status)
+                    return
                 except TrainingEndpointError as error:
                     self.outbox.record_incident(intent,self.c['supervisor'],reason=str(error),
                         recovery='Reconcile the pinned attempt and its failure evidence before planning recovery.',
