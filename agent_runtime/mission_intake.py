@@ -152,12 +152,29 @@ def release_readiness(ledger, project, request_id, checkout, remote, ref, *, enq
             saved = db.execute("SELECT * FROM mission_release_dispatch WHERE project=? AND request_id=?",
                                binding[:2]).fetchone()
             if tuple(saved) != binding:
-                raise ValueError('existing dispatch requires acceptance reconciliation')
+                from .mission_outcomes import decision_history
+                old = next((entry for entry in decision_history(db,scope) if entry['status']=='ACHIEVED'
+                            and entry['verified_digest']==saved[3]
+                            and entry['report'].get('release',{}).get('commit')==saved[4]
+                            and entry['contract_revision']<accepted['contract_revision']),None)
+                started = db.execute("SELECT 1 FROM mission_contract_versions WHERE project=? AND mission=?",
+                                     (project,request['mission'])).fetchone()
+                if saved[2]!=binding[2] or old is None or started:
+                    raise ValueError('existing dispatch requires acceptance reconciliation')
+                db.execute("""CREATE TABLE IF NOT EXISTS mission_release_supersessions(
+                    project TEXT,request_id TEXT,request_sha256 TEXT,acceptance_digest TEXT,commit_sha TEXT,
+                    replaced_by TEXT NOT NULL, PRIMARY KEY(project,request_id,acceptance_digest))""")
+                db.execute("INSERT INTO mission_release_supersessions VALUES(?,?,?,?,?,?)",
+                           (*tuple(saved),accepted['verified_digest']))
+                db.execute("""UPDATE mission_release_dispatch SET acceptance_digest=?,commit_sha=?
+                    WHERE project=? AND request_id=?""",(*binding[3:],project,request_id))
             updated = db.execute("""UPDATE mission_intake_requests SET state='READY'
                 WHERE project=? AND request_id=? AND sha256=? AND state IN ('WAITING_DEPENDENCY','READY')""",
                 binding[:3])
             if updated.rowcount != 1:
                 raise ValueError('request no longer eligible for release dispatch')
+            result.pop('recorded_state',None)
+            result.pop('waiting_for',None)
             result['state'] = 'READY'
     elif acceptance() != accepted:
         return dict(result,waiting_for='current_acceptance')

@@ -72,6 +72,21 @@ class Intake(unittest.TestCase):
                 summary=status(path,'p','one')
                 self.assertEqual((summary['state'],summary['recorded_state']),('WAITING_DEPENDENCY','READY'))
 
+                with store.transaction() as db:
+                    body=json.dumps(dict(release=dict(commit='b'*40,remote='origin',ref=ref)))
+                    db.execute("INSERT INTO mission_outcomes VALUES('p','prior',2,2,0,'ACHIEVED','accepted-again',?,?)",
+                               (body,'second-digest'))
+                remote.side_effect=None
+                remote.return_value='b'*40+'\t'+ref+'\n'
+                for _ in range(2):
+                    renewed=release_readiness(path,'p','one',tmp,'origin',ref,enqueue=True)
+                    self.assertEqual(renewed['accepted_commit'],'b'*40)
+                    self.assertNotIn('waiting_for',renewed)
+                with store.transaction() as db:
+                    self.assertEqual(tuple(db.execute('SELECT acceptance_digest,replaced_by FROM mission_release_supersessions').fetchone()),
+                                     ('digest','second-digest'))
+                    self.assertEqual(db.execute('SELECT count(*) FROM mission_release_dispatch').fetchone()[0],1)
+
     def test_rejected_git_push_keeps_successor_waiting_until_remote_accepts(self):
         import json
         import subprocess
