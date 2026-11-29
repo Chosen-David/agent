@@ -64,7 +64,9 @@ class NativeOpinionConsumer:
                           'and supplied evidence. Cite exact evidence keys and identify an executable next task. '
                           'Preserve negative results and call out unsupported claims.\n'+json.dumps(packet))
                 started = True
-                identity, response, native = server.run(self.model,prompt,SCHEMA,self.tree)
+                properties = dict(SCHEMA['properties'], evidence={
+                    'type':'array','items':{'type':'string','enum':sorted(packet['evidence'])}})
+                identity, response, native = server.run(self.model,prompt,dict(SCHEMA,properties=properties),self.tree)
         except Exception:
             if not started:
                 self.admission.settle(worker['identity'],0,outcome='not_started')

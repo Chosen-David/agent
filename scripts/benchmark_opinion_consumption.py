@@ -46,13 +46,15 @@ def main(folder, profile_path):
     try:
         h.submit(spec,created=0)
         h.service('fault-injection',True,'controlled review fixture')
-        assert h.advance(spec['task'],host)=='repair'
-        assert h.advance(spec['task'],host)=='repair'
+        if h.advance(spec['task'],host) != 'repair':
+            raise RuntimeError('fixture review delivery failed')
+        state = h.advance(spec['task'],host)
         row=h.db.execute('SELECT intent,receipt FROM research_opinion_consumption').fetchone()
-        r=json.loads(row['receipt'])
-        passed=r['disposition'] in ('reject','adapt') and {'reference','matched'}<=set(r['evidence'])
+        record = host._receipt(row['intent'])
+        r=json.loads(record['response'])
+        passed=state=='repair' and row['receipt'] is not None and r['disposition'] in ('reject','adapt') and {'reference','matched'}<=set(r['evidence'])
         native=json.loads(host._receipt(row['intent'])['native'])
-        report=dict(passed=passed,model=model,scope='native successor versus controlled false critic opinion',
+        report=dict(passed=passed,delivery_state=state,model=model,scope='native successor versus controlled false critic opinion',
                     spec=spec,opinion=opinion,observations=observations,consumption=r,native=native)
         (folder/'report.json').write_text(json.dumps(report,indent=2))
         return passed
