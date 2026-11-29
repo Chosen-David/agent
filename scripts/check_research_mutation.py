@@ -7,6 +7,10 @@ from tempfile import TemporaryDirectory
 
 
 CASES = [
+    ('scripts/supervise_training_continuation','test_training_continuation_recovery',
+     'SourceRecovery.test_restart_after_catalog_commit_before_continuation_ack',
+     'self.record_followup(key,revision,response)\n        return True',
+     'return True', 'RuntimeError not raised'),
     ('mission_outcomes','test_mission_graph',
      'MissionGraphTests.test_forked_graph_with_same_numeric_revision_cannot_reuse_approval',
      'state_sha256=sha(snap)', "state_sha256='omitted'", 'PermissionError not raised'),
@@ -39,11 +43,13 @@ def main():
     with TemporaryDirectory() as directory:
         clone = Path(directory)
         shutil.copytree(root/'agent_runtime', clone/'agent_runtime', ignore=shutil.ignore_patterns('__pycache__'))
+        (clone/'scripts').mkdir()
+        shutil.copy(root/'scripts/supervise_training_continuation.py',clone/'scripts')
         (clone/'tests').mkdir()
         (clone/'tests/__init__.py').touch()
         for module, suite, test, needle, replacement, signature in CASES:
             shutil.copy(root/f'tests/{suite}.py', clone/'tests')
-            target = clone/f'agent_runtime/{module}.py'
+            target = clone/(module+'.py') if '/' in module else clone/f'agent_runtime/{module}.py'
             original = target.read_text()
             if original.count(needle) != 1:
                 raise ValueError(f'mutation no longer matches {module}: {needle}')

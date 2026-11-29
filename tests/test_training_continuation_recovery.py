@@ -55,6 +55,50 @@ class SourceRecovery(unittest.TestCase):
             with self.assertRaises(SuccessorReconciliationError):
                 host.reconcile_retired_followup()
 
+    def test_restart_after_catalog_commit_before_continuation_ack(self):
+        import sqlite3
+        import time
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.scope = ('project','mission')
+            host.c = dict(supervisor='supervisor',deadline_epoch=time.time()+30,
+                          catalog=str(host.folder/'catalog'), contract_approval=dict(id='approval',sha256='a'*64))
+            store = Store(host.folder/'ledger')
+            Admission(store)
+            host.outbox = Continuations(store,*host.scope)
+            with store.transaction() as db:
+                db.execute('INSERT INTO mission_continuations VALUES(?,?,?,?,?,?,?,?,?)',
+                    (*host.scope,'source','key',json.dumps({'basis':[1,0]}),'claimed','supervisor','session',None))
+            host.registered_intent = lambda: 'key'
+            host.spec = lambda key: {'contract_revision':1}
+            host.evidence = lambda spec: {'critic_review':'review'}
+            host.reviewer = lambda: {'critic_review':'review'}
+            host.attempt = lambda: {'claim':'original-job'}
+            host.consumer = Mock()
+            host.consumer.lookup_opinion_consumption.return_value = dict(consumer_session='session',
+                next_task='check counterevidence',evidence=['raw'],disposition='adapt')
+            host.consumer.verify_opinion_consumption.return_value = True
+            host.consumer._receipt.return_value = {'native':'{}'}
+            record = host.record_followup
+            def crash_after_commit(*args):
+                record(*args)
+                raise RuntimeError('interrupted after catalog commit')
+            with patch.object(host,'record_followup',side_effect=crash_after_commit):
+                with self.assertRaisesRegex(RuntimeError,'interrupted after catalog commit'):
+                    host.serve()
+            with store.transaction() as db:
+                self.assertEqual(db.execute('SELECT state FROM mission_continuations').fetchone()[0],'claimed')
+            host.outbox = Continuations(Store(host.folder/'ledger'),*host.scope)
+            host.serve()
+            with sqlite3.connect(host.c['catalog']) as db:
+                self.assertEqual(db.execute('SELECT task,state FROM research_followup_tasks').fetchall(),
+                                 [('key','proposed')])
+            with store.transaction() as db:
+                self.assertEqual(db.execute('SELECT state FROM mission_continuations').fetchone()[0],'consumed')
+            host.consumer.ensure_opinion_consumption.assert_not_called()
+
     def test_verified_retirement_successor_enqueues_before_ack(self):
         from unittest.mock import Mock
         host = TrainingHost.__new__(TrainingHost)
