@@ -182,7 +182,15 @@ class ResearchHandoff:
             if row is None:
                 raise KeyError(task)
             if row['state']=='completed':
-                return 'completed'
+                receipt = self.db.execute('SELECT receipt FROM research_followup_results WHERE task=?',
+                                          (task,)).fetchone()
+                if receipt is None or receipt['receipt'] is None:
+                    return 'unverified'
+                try:
+                    settled = json.loads(receipt['receipt'])
+                except (TypeError, ValueError):
+                    return 'unverified'
+                return 'completed' if settled is not None else 'unverified'
             proposal = dict(row)
             proposal.pop('state')
             proposal['evidence'] = json.loads(proposal['evidence'])

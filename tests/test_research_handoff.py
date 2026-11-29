@@ -286,3 +286,11 @@ class OpinionDeliveryTests(unittest.TestCase):
             host.verify_followup=lambda k,p,b,result: result=={'verified_steps':4}
             self.assertEqual(upgraded.advance_followup(key,host),'completed')
             self.assertEqual(upgraded.advance_followup(key,None),'completed')
+            for damaged in (None, 'null', 'invalid JSON'):
+                with upgraded.db:
+                    upgraded.db.execute('UPDATE research_followup_results SET receipt=? WHERE task=?',
+                                        (damaged,key))
+                self.assertEqual(upgraded.advance_followup(key,None),'unverified')
+            with upgraded.db:
+                upgraded.db.execute('DELETE FROM research_followup_results WHERE task=?',(key,))
+            self.assertEqual(upgraded.advance_followup(key,None),'unverified')
