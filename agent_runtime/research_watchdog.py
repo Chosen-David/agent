@@ -28,22 +28,28 @@ class ResearchWatchdog:
     def observe(self, project, sample, *, dispatch, reconcile=None):
         """Dispatch must enforce native admission, persist identity and support lookup by key."""
         project = str(Path(project).resolve(strict=True))
+        mission = sample.get('mission')
+        if 'mission' in sample and (not isinstance(mission, str) or not mission.strip()):
+            raise ValueError('a mission observation requires a nonempty mission identity')
+        # Absolute legacy paths start with '/'. JSON arrays give scoped observations
+        # a disjoint namespace while preserving outstanding legacy receipts and timers.
+        scope = project if mission is None else json.dumps([project, mission])
         category = sample['event']
         now = self.clock()
         with self.store.transaction() as db:
             if sample['goal_state'] != 'unfinished' or sample['external_block'] or sample['active_consumer']:
-                db.execute('DELETE FROM research_idle WHERE project=?', (project,))
+                db.execute('DELETE FROM research_idle WHERE project=?', (scope,))
                 return 'quiescent'
             if category == 'idle' and sample['owned_gpu_idle'] is True:
                 db.execute('''INSERT INTO research_idle(project,since,last_seen) VALUES(?,?,?)
                     ON CONFLICT(project) DO UPDATE SET
                     since=CASE WHEN last_seen IS NULL OR last_seen>? OR last_seen<? THEN excluded.since ELSE since END,
-                    last_seen=excluded.last_seen''', (project,now,now,now,now-self.max_gap))
-                since, = db.execute('SELECT since FROM research_idle WHERE project=?',(project,)).fetchone()
+                    last_seen=excluded.last_seen''', (scope,now,now,now,now-self.max_gap))
+                since, = db.execute('SELECT since FROM research_idle WHERE project=?',(scope,)).fetchone()
                 if now-since < self.idle_seconds:
                     return 'observing'
             else:
-                db.execute('DELETE FROM research_idle WHERE project=?',(project,))
+                db.execute('DELETE FROM research_idle WHERE project=?',(scope,))
                 if category == 'idle':
                     return 'quiescent'
             if category not in PRIMARY | CRITIC:
@@ -51,7 +57,7 @@ class ResearchWatchdog:
             evidence = sample['evidence_sha256']
             if not isinstance(evidence,str) or len(evidence)!=64 or any(c not in '0123456789abcdef' for c in evidence):
                 raise ValueError('require a stable evidence digest')
-            key = hashlib.sha256(json.dumps([project,category,evidence]).encode()).hexdigest()
+            key = hashlib.sha256(json.dumps([scope,category,evidence]).encode()).hexdigest()
             prior = db.execute('SELECT receipt FROM research_dispatch WHERE project=? AND incident=?',
                                (project,key)).fetchone()
             role = 'critic' if category in CRITIC else 'primary'

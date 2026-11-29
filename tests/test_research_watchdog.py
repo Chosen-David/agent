@@ -50,3 +50,33 @@ class LivenessTests(unittest.TestCase):
             self.assertEqual(watch.observe(folder,sample,dispatch=lost,reconcile=lambda key:
                              dict(incident=key,execution_id='original-turn')),'dispatched')
             self.assertEqual(len(calls),1)
+
+    def test_same_evidence_in_distinct_missions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder) / 'db')
+            sample = dict(event='research_decision_required', active_consumer=False,
+                          goal_state='unfinished', external_block=False, evidence_sha256='a'*64)
+            calls = []
+            def launch(role, key, observed):
+                calls.append(observed['mission'])
+                return dict(incident=key, execution_id=observed['mission'])
+            for mission in ('v4', 'v5', 'v4'):
+                ResearchWatchdog(store).observe(folder, dict(sample, mission=mission), dispatch=launch)
+            self.assertEqual(calls, ['v4', 'v5'])
+
+    def test_idle_interval_is_owned_by_mission(self):
+        with tempfile.TemporaryDirectory() as folder:
+            now = [0]
+            watch = ResearchWatchdog(Store(Path(folder)/'db'), clock=lambda: now[0],
+                                     idle_seconds=10)
+            def observe(mission, active=False):
+                sample = dict(event='idle', mission=mission, active_consumer=active,
+                              goal_state='unfinished', external_block=False,
+                              owned_gpu_idle=True, evidence_sha256='1'*64)
+                return watch.observe(folder, sample, dispatch=lambda role, key, sample:
+                                     dict(incident=key, execution_id=mission))
+            self.assertEqual(observe('A'), 'observing')
+            now[0] = 11
+            self.assertEqual(observe('B'), 'observing')
+            self.assertEqual(observe('B', active=True), 'quiescent')
+            self.assertEqual(observe('A'), 'dispatched')
