@@ -29,6 +29,37 @@ class Intake(unittest.TestCase):
                 status(path.parent/'missing','p','one')
             self.assertFalse((path.parent/'missing').exists())
 
+    def test_concurrent_indirect_cycle_keeps_one_edge_and_both_requests(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'ledger'
+            store=Store(path)
+            bindings={}
+            for mission,parent in [('B','A'),('C','B'),('A','C')]:
+                receipt=receive(store,'p',mission,f'{parent}验收后推进{mission}','host')
+                bindings[mission]=('p',mission,receipt['sha256'],mission,parent,['验收'])
+            defer_after(store,*bindings['B'])
+            barrier=Barrier(2)
+            def submit(mission):
+                barrier.wait(timeout=5)
+                try:
+                    defer_after(Store(path),*bindings[mission])
+                    return 'accepted'
+                except ValueError as error:
+                    return str(error)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                outcomes=list(pool.map(submit,['C','A']))
+            self.assertCountEqual(outcomes,['accepted','cyclic mission dependency'])
+            self.assertCountEqual([status(path,'p',m)['state'] for m in ('C','A')],
+                                  ['WAITING_DEPENDENCY','RECEIVED'])
+            with store.transaction() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM mission_intake_after').fetchone()[0],2)
+            rejected=('C','A')[outcomes.index('cyclic mission dependency')]
+            with self.assertRaisesRegex(ValueError,'milestone'):
+                defer_after(store,*bindings[rejected][:-1],'验收')
+            self.assertEqual(status(path,'p',rejected)['state'],'RECEIVED')
+
     def test_release_readiness_requires_current_verified_acceptance_and_matching_ref(self):
         import json
         from unittest.mock import patch

@@ -42,7 +42,7 @@ def defer_after(store, project, request_id, digest, mission, predecessor, milest
     """Trusted host interpretation of one request; all named milestones are required."""
     if not all(isinstance(x,str) and x.strip() for x in (mission,predecessor)) or mission==predecessor:
         raise ValueError('distinct mission and predecessor required')
-    if not milestones or not all(isinstance(x,str) and x.strip() for x in milestones):
+    if isinstance(milestones,(str,bytes)) or not milestones or not all(isinstance(x,str) and x.strip() for x in milestones):
         raise ValueError('missing predecessor milestone')
     conditions=json.dumps(sorted(set(milestones)),ensure_ascii=False)
     with store.transaction() as db:
