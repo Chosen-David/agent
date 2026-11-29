@@ -28,6 +28,7 @@ from agent_runtime.mission_outcomes import MissionStartDenied, dispatch_gate, st
 from agent_runtime.mission_state import MissionGraph
 from agent_runtime.mission_views import compile_packet, evidence_index, read_view_snapshot, session_input
 from agent_runtime.native_opinion import NativeOpinionConsumer
+from agent_runtime.project_docs import task_navigation
 from agent_runtime.plan_review import sha
 from agent_runtime.research_handoff import ResearchHandoff
 from agent_runtime.research_workers import Admission,git,run_endpoint_review
@@ -182,6 +183,16 @@ class TrainingHost:
                 packet = compile_packet(snapshot, focus=[node], role='primary')
                 mode=c.get('source_context','full')
                 context_text=source_context(packet,mode)
+                navigation = None
+                if 'source_task_binding' in c:
+                    binding = c['source_task_binding']
+                    root = Path(binding['project_root'])
+                    if not root.is_absolute():
+                        raise ValueError('source task binding requires an absolute project root')
+                    navigation = task_navigation(root, task_ids=[binding['task_id']], summary_chars=256,
+                                                 progress_chars=64, limit=1, max_chars=4096)
+                    context_text += '\nDerived task navigation (advisory):\n' + json.dumps(
+                        navigation, ensure_ascii=False, separators=(',', ':'))
                 prompt=('You are assessing a possible handoff for the focused external training attempt. '
                         'The original producer owns this job. Inspect the mission constraints, open questions '
                         'and evidence. Choose continue if there is useful immediate work in scope, and describe '
@@ -202,6 +213,10 @@ class TrainingHost:
                                                   role=packet['role'], focus=packet['focus'],mode=mode,
                                                   input_bytes=len(context_text.encode()),
                                                   input_sha256=hashlib.sha256(context_text.encode()).hexdigest()))
+                if navigation is not None:
+                    source_record['context']['task_navigation'] = dict(
+                        project_root=navigation['project_root'], task_id=navigation['tasks'][0]['id'],
+                        snapshot=navigation['snapshot'])
                 if answer['action'].strip().lower()!='retire':
                     atomic_json(self.folder/'source.json', source_record)
                     raise RuntimeError('source declined physical retirement')
