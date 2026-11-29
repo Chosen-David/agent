@@ -267,7 +267,14 @@ class TrainingHost:
             return False
         if attempt['recorded_status']!='awaiting-validation' or attempt['returncode']!=0:
             raise TrainingEndpointError(f"training ended with status={attempt['recorded_status']} returncode={attempt['returncode']}")
-        return self.reviewer() is not None
+        if self.reviewer() is not None:
+            return True
+        if 'endpoint_review' not in self.c or not Path(self.c['comparison']).is_file():
+            return False
+        if contract['basis'][0] != self.c.get('existing_contract_revision',1):
+            raise SuccessorReconciliationError('endpoint producer revision differs from the waiting intent')
+        delivery = self.dispatch_endpoint()
+        return delivery == 'dispatched' and self.reviewer() is not None
 
     def approved_contract(self, revision):
         with self.admission.store.transaction() as db:

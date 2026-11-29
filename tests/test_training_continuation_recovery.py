@@ -161,6 +161,29 @@ class SourceRecovery(unittest.TestCase):
             self.assertEqual(host.outbox.advance.call_count,3)
             host.outbox.record_incident.assert_called_once()
 
+    def test_terminal_wakeup_dispatches_configured_review_only_when_evidence_exists(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'endpoint.json'
+            host = TrainingHost.__new__(TrainingHost)
+            host.c = dict(endpoint_review={},comparison=str(path))
+            host.attempt = Mock(return_value=dict(recorded_status='running',returncode=None))
+            host.reviewer = Mock(return_value=None)
+            host.dispatch_endpoint = Mock(return_value='dispatched')
+            contract = dict(basis=[1,4])
+            self.assertFalse(host.wake_ready(contract))
+            host.attempt.return_value = dict(recorded_status='awaiting-validation',returncode=0)
+            self.assertFalse(host.wake_ready(contract))
+            host.dispatch_endpoint.assert_not_called()
+            path.write_text('{}')
+            host.dispatch_endpoint.return_value = 'rate-limited'
+            self.assertFalse(host.wake_ready(contract))
+            host.dispatch_endpoint.return_value = 'dispatched'
+            host.reviewer.side_effect = [None,{'critic_review':{}},{'critic_review':{}}]
+            self.assertTrue(host.wake_ready(contract))
+            self.assertTrue(host.wake_ready(contract))
+            self.assertEqual(host.dispatch_endpoint.call_count,2)
+
     def test_failed_training_persists_status_without_dispatch_or_critic(self):
         import time
         from unittest.mock import Mock
