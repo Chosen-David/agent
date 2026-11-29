@@ -37,7 +37,8 @@ def supervise(root):
     host.scope = ('project','mission')
     host.admission = Admission(Store(root/'ledger'))
     host.followup_adapter = LocalQueue(root)
-    host.c = dict(catalog=str(root/'catalog'),poll_seconds=1,deadline_epoch=time.time()+30)
+    host.c = dict(catalog=str(root/'catalog'),poll_seconds=1,deadline_epoch=time.time()+30,
+                  contract_approval=dict(id='ticket',sha256='a'*64))
     host.advance_verified_task('original',1)
 
 

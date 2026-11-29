@@ -133,7 +133,7 @@ class SourceRecovery(unittest.TestCase):
             host = TrainingHost.__new__(TrainingHost)
             host.folder = Path(tmp)
             host.scope = ('p','m')
-            host.c = dict(catalog=str(host.folder/'catalog'),contract_approval=dict(id='ticket',sha256='a'*64))
+            host.c = dict(catalog=str(host.folder/'catalog'),deadline_epoch=2**40,contract_approval=dict(id='ticket',sha256='a'*64))
             host.admission = Admission(Store(host.folder/'ledger'))
             store = host.admission.store
             authorize(store,*host.scope,'goal-driven','ticket')
@@ -192,6 +192,25 @@ class SourceRecovery(unittest.TestCase):
                 self.assertEqual(host.advance_verified_task('original',2),'completed')
             self.assertEqual([call.args for call in host._advance_followup_once.call_args_list],
                              [('original',2)]*4)
+
+    def test_followup_deadline_after_wait_precedes_next_submit(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.c = dict(deadline_epoch=10,poll_seconds=30)
+            host.followup_adapter = object()
+            host._advance_followup_once = Mock(return_value='pending')
+            clock = [9]
+            def sleep(delay):
+                clock[0] += delay
+            with patch('scripts.supervise_training_continuation.time.time',side_effect=lambda:clock[0]), patch(
+                    'scripts.supervise_training_continuation.time.sleep',side_effect=sleep):
+                with self.assertRaises(TimeoutError):
+                    host.advance_verified_task('original',1)
+            host._advance_followup_once.assert_called_once_with('original',1)
+            self.assertEqual(json.loads((host.folder/'followup-status.json').read_bytes())['state'],
+                             'observation-expired')
 
     def test_verified_retirement_successor_enqueues_before_ack(self):
         from unittest.mock import Mock

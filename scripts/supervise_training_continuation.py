@@ -307,20 +307,24 @@ class TrainingHost:
             return dict(delivery='consumed',followup=self.advance_verified_task(key,revision))
         return 'consumed'
 
+    def check_followup_deadline(self,key,revision):
+        if time.time() >= self.c['deadline_epoch']:
+            atomic_json(self.folder/'followup-status.json',dict(
+                task=key,contract_revision=revision,state='observation-expired',
+                recovery='reconcile the original task with the same execution adapter'))
+            raise TimeoutError('follow-up observation window expired; original task retained')
+
     def advance_verified_task(self,key,revision):
         if self.followup_adapter is None:
             return
         while True:
+            self.check_followup_deadline(key,revision)
             state = self._advance_followup_once(key,revision)
             status = dict(task=key,contract_revision=revision,state=state)
             retryable = state in ('pending','busy','retry-admission')
             if retryable:
                 remaining = self.c['deadline_epoch'] - time.time()
-                if remaining <= 0:
-                    status['recovery'] = 'resume the original task with the same execution adapter'
-                    atomic_json(self.folder/'followup-status.json',status)
-                    raise TimeoutError('follow-up observation window expired; original task retained')
-                delay = min(remaining,max(1,self.c['poll_seconds']))
+                delay = max(0,min(remaining,max(1,self.c['poll_seconds'])))
                 status['next_poll_epoch'] = time.time()+delay
             elif state == 'unverified':
                 status['recovery'] = 'reconcile original execution evidence before acceptance'
@@ -347,6 +351,7 @@ class TrainingHost:
                 # Only a short, idempotent local submit/lookup runs under this fence.
                 # Adapters return None for pending work; verification runs outside it.
                 with start_fence(self.admission.store,*self.scope,bound_revision=revision):
+                    self.check_followup_deadline(key,revision)
                     return adapter.ensure_followup(task,proposal,binding)
             fenced = SimpleNamespace(authorize_followup=authorize,
                                      ensure_followup=submit,verify_followup=adapter.verify_followup)
