@@ -424,3 +424,5 @@
 - [错误 Critic 意见的原生消费](mission-opinion-native-002/report.json) · [首轮证据标识错误](mission-opinion-native-001/report.json) · [独立验收范围](mission-opinion-native-002/verification.md) · [后续四步及十二步成对诊断](mission-opinion-native-002/followup.json)。后续授权、执行、验证与模型建议分别登记。
 
 - [V5 五组上下文恢复试跑](mission-context-v5-pilot/index.html) · [冻结口径和重复策略](mission-context-v5-pilot/protocol.md)。记录逐回合费用、筛选/摘要成本与科学判据；后续不同任务、模型或已有缓存的样本另行登记。
+
+- [接替者验签自锁的双版本回放](mission-successor-lock-replay/replay.json)。同一固定夹具，真实 SQLite，CPU 控制面。独立复核待归档。
