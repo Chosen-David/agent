@@ -35,6 +35,25 @@ class LivenessTests(unittest.TestCase):
             self.assertEqual(observe(),'quiescent')
             self.assertEqual(calls,['critic','primary'])
 
+    def test_retry_deadline_uses_recent_admissions_and_recovers_after_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder)/'db')
+            now = [100]
+            sample = dict(event='completion_claim',active_consumer=False,goal_state='unfinished',
+                          external_block=False)
+            def observe(tag):
+                watch = ResearchWatchdog(store,clock=lambda:now[0],daily_limit=2,cooldown=60)
+                return watch.observe(folder,dict(sample,evidence_sha256=tag*64),detailed_wait=True,
+                    dispatch=lambda role,key,s:dict(incident=key,execution_id=tag))
+            self.assertEqual(observe('a'),'dispatched')
+            now[0]=160
+            self.assertEqual(observe('b'),'dispatched')
+            now[0]=170
+            wait=observe('c')
+            self.assertEqual(wait['constraints'],dict(cooldown=220,rolling_daily_limit=86500))
+            now[0]=wait['retry_at']
+            self.assertEqual(observe('c'),'dispatched')
+
     def test_ambiguous_submission_recovers_original_execution(self):
         with tempfile.TemporaryDirectory() as folder:
             watch=ResearchWatchdog(Store(Path(folder)/'db'))

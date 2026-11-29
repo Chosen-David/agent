@@ -25,7 +25,7 @@ class ResearchWatchdog:
                 project TEXT, incident TEXT, category TEXT, role TEXT, at REAL, receipt TEXT,
                 PRIMARY KEY(project,incident))''')
 
-    def observe(self, project, sample, *, dispatch, reconcile=None, admission_gate=None):
+    def observe(self, project, sample, *, dispatch, reconcile=None, admission_gate=None, detailed_wait=False):
         """Dispatch must enforce native admission, persist identity and support lookup by key."""
         project = str(Path(project).resolve(strict=True))
         mission = sample.get('mission')
@@ -69,9 +69,19 @@ class ResearchWatchdog:
                     if blocked:
                         return blocked
                 if role == 'critic':
-                    count,last = db.execute("""SELECT count(*),max(at) FROM research_dispatch
-                        WHERE project=? AND role='critic' AND at>?""",(project,now-86400)).fetchone()
-                    if count>=self.daily_limit or last is not None and now-last<self.cooldown:
+                    recent = [row[0] for row in db.execute("""SELECT at FROM research_dispatch
+                        WHERE project=? AND role='critic' AND at>? ORDER BY at DESC LIMIT ?""",
+                        (project,now-86400,self.daily_limit))]
+                    bounds = {}
+                    if recent:
+                        bounds['cooldown'] = recent[0] + min(86400,self.cooldown)
+                    if len(recent) == self.daily_limit:
+                        bounds['rolling_daily_limit'] = recent[-1] + 86400
+                    if bounds and max(bounds.values()) > now:
+                        if detailed_wait:
+                            return dict(state='rate-limited',observed_at=now,incident=key,
+                                        retry_at=max(bounds.values()),
+                                        constraints={k:v for k,v in bounds.items() if v>now})
                         return 'rate-limited'
                 db.execute('INSERT INTO research_dispatch VALUES(?,?,?,?,?,NULL)',(project,key,category,role,now))
         if prior:

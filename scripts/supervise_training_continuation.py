@@ -222,9 +222,14 @@ class TrainingHost:
             return self.reconcile_review_dispatch(incident)
         sample = dict(event='completion_claim',goal_state='unfinished',external_block=False,active_consumer=False,
                       evidence_sha256=digest,mission=self.scope[1])
-        return ResearchWatchdog(self.admission.store).observe(c['watchdog_project'],sample,dispatch=dispatch,
+        observation = ResearchWatchdog(self.admission.store).observe(c['watchdog_project'],sample,dispatch=dispatch,
                                                             reconcile=self.reconcile_review_dispatch,
-                    admission_gate=lambda db:dispatch_gate(db,self.scope,bound_revision=revision))
+                    admission_gate=lambda db:dispatch_gate(db,self.scope,bound_revision=revision), detailed_wait=True)
+        if isinstance(observation,dict):
+            atomic_json(self.folder/'review-wait.json',dict(observation,attempt=self.attempt_ref,
+                        contract_revision=revision,project=self.scope[0],mission=self.scope[1]))
+            return observation['state']
+        return observation
 
     def reconcile_endpoint(self):
         """Recover a completed successor delivery without acquiring a model slot."""
