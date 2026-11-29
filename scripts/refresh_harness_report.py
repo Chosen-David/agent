@@ -24,10 +24,28 @@ def successor_trials(trials):
     archive = trials/'successor-contract-ablation'
     rows = []
     counts = {}
-    for record in sorted(archive.glob('trial-*/answer.json')):
+    order = json.loads((archive/'summary.json').read_text())['order']
+    expected = [archive/f'trial-{i}-{revision}'/'answer.json' for i,revision in enumerate(order,1)]
+    if set(expected) != set(archive.glob('trial-*/answer.json')):
+        raise ValueError('successor trial inventory differs from recorded protocol')
+    sessions = set()
+    invocations = set()
+    conditions = set()
+    for record, planned_revision in zip(expected, order):
         sample = json.loads(record.read_text())
         revision = sample['revision']
-        usage = sample['receipt']['usage']['total']
+        receipt = sample['receipt']
+        identity = receipt['identity']
+        session, invocation = identity['context_id'], identity['invocation_id']
+        if not session or not invocation or session in sessions or invocation in invocations:
+            raise ValueError('successor trial requires an independent native invocation and session')
+        sessions.add(session)
+        invocations.add(invocation)
+        conditions.add((identity['provider_id'], identity['model_id'], sample['question'],
+                        json.dumps(sample['schema'], sort_keys=True)))
+        if len(conditions) != 1 or planned_revision != revision or receipt['status'] != 'completed':
+            raise ValueError('successor trial conditions differ from matched protocol')
+        usage = receipt['usage']['total']
         counts.setdefault(revision, []).append(usage['inputTokens'])
         checks = sample['tests']
         href = '../../agent_doc/results/mission-context-v5-pilot/successor-contract-ablation/' + record.parent.name + '/answer.json'
