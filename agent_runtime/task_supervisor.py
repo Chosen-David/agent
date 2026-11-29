@@ -157,12 +157,20 @@ def load_backend(config, store, *, timer_hooks=None):
         backend = {'handlers': {'verify_artifacts': handler},
                    'authorize': lambda plan, task, candidate: candidate is handler}
     if timer_hooks is not None:
-        callbacks=[backend[k] for k in ('review_on_tick','research_on_tick') if k in backend]
-        if len(callbacks)==1:
-            timer_hooks.append(callbacks[0])
+        callbacks = {key: backend[key] for key in ('review_on_tick', 'research_on_tick') if key in backend}
+        if 'observe_research' in backend:
+            from .research_watchdog import ResearchWatchdog
+            watchdog = ResearchWatchdog(backend['research_admission'].store)
+            dispatch = backend['dispatch_research']
+            def research_tick(run_id, event_id):
+                observed = backend['observe_research'](run_id)
+                return watchdog.observe(root, observed, dispatch=dispatch, reconcile=backend.get('lookup_research_dispatch'))
+            callbacks['research_watchdog'] = research_tick
+        if len(callbacks) == 1:
+            timer_hooks.extend(callbacks.values())
         elif callbacks:
-            def on_due(run_id,event_id):
-                return {name:backend[name](run_id,event_id) for name in ('review_on_tick','research_on_tick')}
+            def on_due(run_id, event_id):
+                return {name: callback(run_id, event_id) for name, callback in callbacks.items()}
             timer_hooks.append(on_due)
     handlers = {name: ReportingHandler(h, root, backend.get('result_verifier')) for name, h in backend['handlers'].items()}
     authorize = backend['authorize']
