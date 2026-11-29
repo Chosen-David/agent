@@ -21,7 +21,11 @@ def main():
     for name in ('baseline','candidate'):
         parser.add_argument('--'+name,required=True)
     args = parser.parse_args()
-    raw = args.packet.read_bytes()
+    replay_packet(args.packet,args.output,args.baseline,args.candidate)
+
+
+def replay_packet(packet_path, output, baseline, candidate):
+    raw = packet_path.read_bytes()
     packet = json.loads(raw)
     targets = {}
     for experiment in packet['nodes']:
@@ -35,7 +39,7 @@ def main():
     if not targets:
         raise ValueError('packet contains no focused late exit with prior scientific evidence')
     replay = dict(signature='late-exit-displaces-focused-evidence',test='focused scientific summary after exit',
-                  fixture_path=os.path.relpath(args.packet.resolve(strict=True),args.output.resolve().parent),
+                  fixture_path=os.path.relpath(packet_path.resolve(strict=True),output.resolve().parent),
                   fixture_sha256=hashlib.sha256(raw).hexdigest(),single_experiment_focus=targets,basis=packet['basis'])
     program = """import json,sys
 from agent_runtime.mission_views import evidence_index
@@ -45,8 +49,8 @@ for experiment,key in json.loads(sys.argv[1]).items():
     index={n['id']:n for n in evidence_index(dict(p,focus=[experiment]))['catalog']}
     if index[key].get('summary')!=expected[key]:sys.exit(42)
 """
-    for arm in ('baseline','candidate'):
-        commit = subprocess.check_output(['git','rev-parse','--verify',getattr(args,arm)+'^{commit}'],cwd=ROOT,text=True).strip()
+    for arm, version in [('baseline',baseline),('candidate',candidate)]:
+        commit = subprocess.check_output(['git','rev-parse','--verify',version+'^{commit}'],cwd=ROOT,text=True).strip()
         with tempfile.TemporaryDirectory() as tmp:
             archive = subprocess.check_output(['git','archive',commit,'agent_runtime'],cwd=ROOT)
             subprocess.run(['tar','-xf','-','-C',tmp],input=archive,check=True)
@@ -54,7 +58,8 @@ for experiment,key in json.loads(sys.argv[1]).items():
         if code not in (0,42):
             raise RuntimeError(f'{arm} compiler failed independently of the outcome grader: {code}')
         replay[arm]=dict(commit=commit,returncode=code,reproduced=code==42)
-    atomic_json(args.output,replay)
+    atomic_json(output,replay)
+    return replay
 
 
 if __name__=='__main__':

@@ -157,7 +157,14 @@ if __name__ == '__main__':
         parser.add_argument(arg)
     parser.add_argument('--late-exit-fixture-dir', type=Path,
                         help='existing directory for scoped CPU replay inputs when evidence predates exit')
+    parser.add_argument('--replay-commits', nargs=2, metavar=('BASELINE','CANDIDATE'),
+                        help='run CPU replay using these two trusted host-selected full Git commit IDs')
     args = parser.parse_args()
+    if args.replay_commits:
+        import re
+        if (not args.late_exit_fixture_dir or len(set(args.replay_commits)) != 2 or
+                not all(re.fullmatch('[0-9a-f]{40}', commit) for commit in args.replay_commits)):
+            parser.error('replay requires a fixture directory and distinct full commit IDs')
     ledger = Path(args.ledger).resolve(strict=True)
     graph = MissionGraph(Store(ledger), args.project, args.mission)
     while True:
@@ -176,6 +183,13 @@ if __name__ == '__main__':
                         target = args.late_exit_fixture_dir / (fingerprint(fixture)+'.json')
                         atomic_json(target,fixture)
                         receipt['replay_input'] = str(target)
+                        if args.replay_commits:
+                            from scripts.replay_focused_exit import replay_packet
+                            run_key = fingerprint([fingerprint(fixture), *args.replay_commits])
+                            output = args.late_exit_fixture_dir / ('replay-'+run_key+'.json')
+                            result = replay_packet(target,output,*args.replay_commits)
+                            receipt.update(replay_output=str(output),baseline_exit=result['baseline']['returncode'],
+                                           candidate_exit=result['candidate']['returncode'])
                 print(json.dumps(receipt), flush=True)
                 break
         time.sleep(30)
