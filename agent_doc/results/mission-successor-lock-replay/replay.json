@@ -1,0 +1,19 @@
+{
+  "signature": "successor-receipt-nested-sqlite-writer",
+  "test": "test_mission_continuation.ContinuationCrashTests.test_supervisor_ack_precedes_retirement_and_verified_consumption",
+  "fixture_sha256": "c05ea8d421cb8eba073ae7828323bbfc90bc23eb6b07e2461ae757223d0fa76e",
+  "baseline": {
+    "commit": "5384b5dc9d2123fc5d815b5f87a2976b0248f9e0",
+    "seconds": 30.15,
+    "returncode": 1,
+    "reproduced": true,
+    "stderr": "F\n======================================================================\nFAIL: test_supervisor_ack_precedes_retirement_and_verified_consumption (test_mission_continuation.ContinuationCrashTests.test_supervisor_ack_precedes_retirement_and_verified_consumption)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/tmp/tmpwzr2zpq5/test_mission_continuation.py\", line 106, in test_supervisor_ack_precedes_retirement_and_verified_consumption\n    self.assertEqual(c.poll('service', host)[key], 'consumed')\nAssertionError: {'error': 'OperationalError', 'detail': 'database is locked'} != 'consumed'\n\n----------------------------------------------------------------------\nRan 1 test in 30.041s\n\nFAILED (failures=1)\n"
+  },
+  "candidate": {
+    "commit": "7a7334877eef699708006e56fe3f680fa5f219d0",
+    "seconds": 0.135,
+    "returncode": 0,
+    "reproduced": false,
+    "stderr": ".\n----------------------------------------------------------------------\nRan 1 test in 0.029s\n\nOK\n"
+  }
+}
