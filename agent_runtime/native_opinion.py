@@ -23,6 +23,23 @@ SCHEMA = {
 }
 
 
+def prompt_packet(packet):
+    """Keep evidence keys citable and transmit exact duplicate critic text only once."""
+    def encode(value):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+    opinion = encode(packet['opinion'])
+    original = encode(packet)
+    for key, value in packet['evidence'].items():
+        if encode(value) == opinion:
+            referenced = dict(contract=packet['contract'], evidence=packet['evidence'],
+                              opinion_evidence_key=key)
+            compact = encode(referenced)
+            if len(compact.encode()) < len(original.encode()):
+                return compact
+    return original
+
+
 class NativeOpinionConsumer:
     def __init__(self, admission, *, project, mission, tree, branch, output, profile,
                  model, reservation, load_evidence):
@@ -66,7 +83,8 @@ class NativeOpinionConsumer:
             with closing(AppServer(self.profile['command'],self.tree,self.profile['timeout_seconds'])) as server:
                 prompt = ('Act as the successor primary. Independently evaluate the critic against the contract '
                           'and supplied evidence. Cite exact evidence keys and identify an executable next task. '
-                          'Preserve negative results and call out unsupported claims.\n'+json.dumps(packet))
+                          'Preserve negative results and call out unsupported claims. When opinion_evidence_key is present, '
+                          'read the critic opinion from that evidence entry.\n'+prompt_packet(packet))
                 started = True
                 properties = dict(SCHEMA['properties'], evidence={
                     'type':'array','items':{'type':'string','enum':sorted(packet['evidence'])}})
