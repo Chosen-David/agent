@@ -339,6 +339,15 @@ class SourceRecovery(unittest.TestCase):
             host.admission = Admission(Store(Path(tmp)/'ledger'))
             self.assertEqual(host.successor_graph_changes('first',[1,1]), changes)
             self.assertEqual(host.successor_graph_changes('second',[1,1])['through'], 3)
+            from scripts.supervise_training_continuation import SuccessorReconciliationError
+            with store.transaction() as db:
+                db.execute("DELETE FROM mission_graph_events WHERE project=? AND mission=? AND revision=2",
+                           host.scope)
+            with self.assertRaisesRegex(SuccessorReconciliationError, 'incomplete successor graph history'):
+                host.successor_graph_changes('first',[1,1])
+            append(2)
+            self.assertEqual(host.successor_graph_changes('first',[1,1]), changes)
+
 
     def test_registered_versions_deliver_their_original_evidence_format(self):
         with tempfile.TemporaryDirectory() as tmp:
