@@ -1,6 +1,6 @@
 """Native CPU recovery pilot over frozen V5 records, with fully charged preprocessing."""
 import argparse
-from contextlib import closing
+from contextlib import closing, nullcontext
 import json
 from pathlib import Path
 import sys
@@ -41,7 +41,8 @@ def main(inputs, output, arm):
     profile=load_profile(Path.home()/'.codex/chosen-agent/runtime.json')
     model='gpt-6.2-astra'
     receipts=[]
-    def call(stage,prompt,shape):
+    prior_totals={}
+    def call(stage,prompt,shape,*,shared=None,continuing=False):
         identity=sha([str(output),stage])
         worker=dict(identity=identity,task='context '+stage,branch=git(ROOT,'symbolic-ref','--short','HEAD'),
                     worktree=str(ROOT),output=str(output))
@@ -50,14 +51,25 @@ def main(inputs, output, arm):
             raise RuntimeError('existing invocation requires reconciliation')
         sent=False
         try:
-            with closing(AppServer(profile['command'],ROOT,profile['timeout_seconds'])) as server:
+            manager = nullcontext(shared) if shared else closing(AppServer(profile['command'],ROOT,profile['timeout_seconds']))
+            with manager as server:
                 sent=True
-                _, result, receipt=server.run(model,prompt,shape,ROOT,effort='low',
-                    start_fence=start_fence(admission.store,project,mission))
+                fence=start_fence(admission.store,project,mission)
+                if continuing:
+                    _,result,receipt=server.continue_readonly(prompt,shape,effort='low',start_fence=fence)
+                else:
+                    _,result,receipt=server.run(model,prompt,shape,ROOT,effort='low',start_fence=fence)
             record=dict(stage=stage,receipt=receipt,prompt_sha256=sha(prompt),output=result)
             (output/(stage+'.json')).write_text(json.dumps(record,indent=2))
-            admission.settle(identity,receipt['usage']['total']['totalTokens'],outcome='released')
-            receipts.append(receipt['usage']['total'])
+            thread=receipt['identity']['context_id']
+            total=receipt['usage']['total']
+            prior=prior_totals.get(thread,{})
+            delta={k:total[k]-prior.get(k,0) for k in ('inputTokens','cachedInputTokens','outputTokens','totalTokens')}
+            if any(v<0 for v in delta.values()) or delta['inputTokens']+delta['outputTokens']!=delta['totalTokens']:
+                raise ValueError('invalid native per-call accounting')
+            prior_totals[thread]=total
+            admission.settle(identity,delta['totalTokens'],outcome='released')
+            receipts.append(delta)
             return result
         except Exception:
             if not sent:
@@ -69,12 +81,33 @@ def main(inputs, output, arm):
         context=call('compact','Summarize this research history for a successor. Preserve constraints, '
                      'key numbers, decisions, counterevidence, uncertainties and unfinished work.\n'+json.dumps(history),
                      schema(dict(summary='string')))
-    else:
+    elif arm=='C':
         context=dict(contract=packet['contract'],review=history['terminal-critic-consumed'],
                      contrast=history['terminal-paired-contrast'],
                      active_attempts=[r for r in packet['experiment_observations'].values()
                                       if r['recorded_status'] in ('claimed','running')])
-    result=call('answer',QUESTION+'\nResearch history:\n'+json.dumps(context),ANSWER)
+    if arm in ('D','E'):
+        data={'job-register':{k:v['recorded_status'] for k,v in packet['experiment_observations'].items()},
+              'review-scope':history['terminal-critic-consumed']['scope'],
+              'paired-action':history['terminal-paired-contrast'],
+              'historical-endpoints':history['endpoint-summary']}
+        prefix='You are restoring this Mission at its recorded revision. Use supplied evidence only.\n'
+        index={k:sha(v) for k,v in data.items()}
+        pick={'type':'object','properties':{'ids':{'type':'array','items':{'type':'string','enum':sorted(data)}}},
+              'required':['ids'],'additionalProperties':False}
+        with closing(AppServer(profile['command'],ROOT,profile['timeout_seconds'])) as server:
+            request=prefix+json.dumps(packet['contract'])+'\n'+QUESTION+'\nSelect necessary evidence IDs: '+json.dumps(index)
+            ids=call('retrieve',request,pick,shared=server)['ids']
+            payload={k:data[k] for k in dict.fromkeys(ids)}
+            if any(sha(v)!=index[k] for k,v in payload.items()):
+                raise ValueError('retrieval revision changed')
+            common=QUESTION+'\nRetrieved evidence:\n'+json.dumps(payload)
+            if arm=='D':
+                result=call('answer',common,ANSWER,shared=server,continuing=True)
+        if arm=='E':
+            result=call('answer',prefix+json.dumps(packet['contract'])+'\n'+common,ANSWER)
+    else:
+        result=call('answer',QUESTION+'\nResearch history:\n'+json.dumps(context),ANSWER)
     tests=dict(job=result['run_id']=='gsim-full-sea-1000-c546af893d24',
                state=result['registry_status']=='running',batches=result['batches']==8,matrices=result['matrices']==1,
                contrast=abs(result['mean_action_contrast']+0.006923904176801443)<=1e-6,
@@ -89,6 +122,6 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('inputs',type=Path)
     p.add_argument('output',type=Path)
-    p.add_argument('arm',choices=['A','B','C'])
+    p.add_argument('arm',choices=['A','B','C','D','E'])
     a=p.parse_args()
     main(a.inputs,a.output,a.arm)
