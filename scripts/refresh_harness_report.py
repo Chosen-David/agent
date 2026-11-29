@@ -45,9 +45,15 @@ def render(ledger, catalog, scopes, trials):
             decision = next((n for n in reversed(snap['nodes']) if n['kind']=='decision'),None)
             decision_html = ''
             if decision:
-                references = ', '.join(escape(key) for key in decision['links']['based_on'])
+                by_id = {node['id']:node for node in evidence}
+                references = []
+                for key in decision['links']['based_on']:
+                    node = by_id[key]
+                    experiments = ', '.join(escape(run) for run in node['links']['observed_in'])
+                    references.append(f"<details><summary>{escape(key)}</summary><p>{escape(node['summary'])}</p>"
+                                      f"<p>实验 <code>{experiments}</code></p></details>")
                 decision_html = (f"<details><summary>最近研究决策</summary><p>{escape(decision['summary'])}</p>"
-                                 f"<p><code>{escape(decision['id'])}</code> · 依据 <code>{references}</code></p></details>")
+                                 f"<p><code>{escape(decision['id'])}</code></p>{''.join(references)}</details>")
             waits = ''.join(f"<li>{escape(h['state'])} · <code>{escape(h['intent'])}</code></li>"
                            for h in snap.get('continuations',[]))
             cards.append(f"<article><h3>{escape(mission)}</h3><p>{escape(snap['outcome']['status'])}"
