@@ -372,7 +372,7 @@ class SourceRecovery(unittest.TestCase):
                             external_jobs=['job'], target_role='primary', worktree='/tree',
                             commit='sha', task='trial', next_task='read endpoint', wake_condition='exit')
             intents = [outbox.prepare(str(version),dict(contract,successor_context_version=version))
-                       for version in (1,2,3)]
+                       for version in (1,2,3,4)]
             graph.append('trial','experiment','measure',links={'tests':['q']},basis=(1,1))
             graph.append('result','evidence','negative',links={'observed_in':['trial']},
                          basis=(1,2),source='raw:trial')
@@ -380,12 +380,22 @@ class SourceRecovery(unittest.TestCase):
                          basis=(1,3),action='prune')
             handoffs = [host.spec(intent)['handoff'] for intent in intents]
             self.assertNotIn('graph_changes',handoffs[0])
-            v2, v3 = [handoff['graph_changes']['nodes'] for handoff in handoffs[1:]]
+            v2, v3 = [handoff['graph_changes']['nodes'] for handoff in handoffs[1:3]]
             self.assertEqual([node['id'] for node in v3], ['trial','result','stop'])
             self.assertNotIn('source',v2[1])
             self.assertNotIn('action',v2[2])
             self.assertEqual(v3[1]['source'],'raw:trial')
             self.assertEqual(v3[2]['action'],'prune')
+            host.reviewer = lambda: {'critic_review':'opinion'}
+            host.attempt_ref = {'claim':'job'}
+            for intent in intents[:-1]:
+                self.assertNotIn('graph:3:result',host.evidence(host.spec(intent)))
+            spec = host.spec(intents[-1])
+            pointer = host.evidence(spec)['graph:3:result']['pointer']
+            value = {'contract':spec}
+            for part in pointer.strip('/').split('/'):
+                value = value[int(part)] if isinstance(value,list) else value[part]
+            self.assertEqual((value['summary'],value['source']),('negative','raw:trial'))
 
     def test_new_successor_packet_preserves_unresolved_work_and_legacy_digest(self):
         from unittest.mock import Mock
