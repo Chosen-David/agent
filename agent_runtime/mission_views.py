@@ -13,6 +13,14 @@ def read_view_snapshot(db, graph):
     snapshot = graph.read_snapshot(db)
     tables = {r[0] for r in db.execute("""SELECT name FROM sqlite_master WHERE name IN
         ('mission_continuations','mission_continuation_incidents','native_opinion_receipts','native_opinion_pending','agent_claims')""")}
+    if 'agent_claims' in tables:
+        claims = [dict(identity=identity,cycle=cycle,reserved=reserved,settled=used,
+                       state=outcome if released else 'active')
+                  for identity,cycle,reserved,used,released,outcome in db.execute(
+                      """SELECT identity,cycle,reserved,used,released,outcome FROM agent_claims
+                         WHERE project=? AND mission=? ORDER BY rowid""",graph.scope)]
+        if claims:
+            snapshot['model_claims'] = claims
     if {'native_opinion_receipts','agent_claims'} <= tables:
         sessions = []
         for key, session, usage, reserved, settled in db.execute("""
@@ -197,6 +205,13 @@ def render_human(snapshot, state_hash):
         json.dumps(h, ensure_ascii=False, indent=2))+'</pre>') for h in snapshot.get('continuations', []))
     costs = ''.join(details(entry['session'] or entry['intent'], '<pre>'+escape(
         json.dumps(entry,ensure_ascii=False,indent=2))+'</pre>') for entry in snapshot.get('opinion_sessions', []))
+    claim_rows = []
+    for claim in snapshot.get('model_claims', []):
+        values = [claim['identity'],claim['cycle'],claim['state'],claim['reserved'],claim['settled']]
+        claim_rows.append('<tr>'+''.join('<td>'+escape('—' if v is None else v)+'</td>' for v in values)+'</tr>')
+    ledger = ('<div style="overflow-x:auto"><table><thead><tr><th>Worker</th><th>Cycle</th>'
+              '<th>State</th><th>Reserved tokens</th><th>Settled tokens</th></tr></thead><tbody>'
+              +''.join(claim_rows)+'</tbody></table></div>')
     reconciliation = ''.join(details(entry['state'],escape(entry['intent'])+' · '+escape(entry['first_seen']))
                              for entry in snapshot.get('opinion_reconciliation',[]))
     followups = ''.join(details(f"{t['state']} · revision {t['revision']}",
@@ -209,7 +224,7 @@ summary{{cursor:pointer;font-weight:600}}details{{border-top:1px solid #bdcbc7;p
 dt{{font-weight:600}}dd{{margin:0 0 .5rem}}footer{{overflow-wrap:anywhere}}</style>
 <main><h1>{title}</h1><p>{escape(snapshot.get('outcome', {}).get('status','IN_PROGRESS'))}</p>{details('Mission contract','<dl>'+contract+'</dl>')}
 <h2>Research frontier</h2><p>{escape(', '.join(snapshot['frontier']))}</p>
-<h2>Research graph</h2>{''.join(articles)}{details('Follow-up tasks',followups) if followups else ''}{details('Session handoffs',handoffs) if handoffs else ''}{details('Decision history',decision_view) if decisions else ''}{details('Native opinion session usage',costs) if costs else ''}{details('Opinion receipt reconciliation',reconciliation) if reconciliation else ''}</main>
+<h2>Research graph</h2>{''.join(articles)}{details('Follow-up tasks',followups) if followups else ''}{details('Session handoffs',handoffs) if handoffs else ''}{details('Decision history',decision_view) if decisions else ''}{details('Model resource ledger',ledger) if claim_rows else ''}{details('Native opinion session usage',costs) if costs else ''}{details('Opinion receipt reconciliation',reconciliation) if reconciliation else ''}</main>
 <footer>State revision {escape(snapshot['basis'])} · SHA-256 {state_hash}</footer></html>"""
     return document
 
