@@ -36,6 +36,21 @@ class FollowupReconciliationRequired(RuntimeError):
     """An existing execution has evidence but no authenticated outcome."""
 
 
+def read_receipt(target):
+    try:
+        data = (target/'receipt.json').read_bytes()
+    except FileNotFoundError:
+        return None
+    try:
+        receipt = json.loads(data)
+    except ValueError as error:
+        raise FollowupReconciliationRequired('CPU receipt contains unreadable JSON') from error
+    if not isinstance(receipt, dict) or type(receipt.get('returncode')) is not int:
+        raise FollowupReconciliationRequired('CPU receipt lacks a valid exit status')
+    sync_directory(target)
+    return receipt
+
+
 class CPUReproduction:
     def __init__(self, directory, proposal, script, script_sha256, result_sha256, timeout, input_sha256=None):
         self.directory = Path(directory).resolve(strict=True)
@@ -62,10 +77,9 @@ class CPUReproduction:
         if binding is None or key != proposal['task'] or binding != self.authorize_followup(proposal):
             raise ValueError('unbound CPU calculation')
         target = self.directory / self.proposal_digest
-        receipt = target/'receipt.json'
-        if receipt.exists():
-            sync_directory(target)
-            return json.loads(receipt.read_bytes())
+        receipt = read_receipt(target)
+        if receipt is not None:
+            return receipt
         lease = target.with_suffix('.launch-lock')
         if target.exists() and not lease.exists():
             # Existing submissions by the pre-lock runner may still be live.
@@ -75,8 +89,9 @@ class CPUReproduction:
                 fcntl.flock(owner,fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return None
-            if receipt.exists():
-                return json.loads(receipt.read_bytes())
+            receipt = read_receipt(target)
+            if receipt is not None:
+                return receipt
             target.mkdir(mode=0o700,exist_ok=True)
             sync_directory(self.directory)
             if any(target.iterdir()):
@@ -94,12 +109,7 @@ class CPUReproduction:
         if binding is None or key != proposal['task'] or binding != self.authorize_followup(proposal):
             raise ValueError('unbound CPU calculation')
         target = self.directory/self.proposal_digest
-        try:
-            receipt = (target/'receipt.json').read_bytes()
-        except FileNotFoundError:
-            return None
-        sync_directory(target)
-        return json.loads(receipt)
+        return read_receipt(target)
 
     def verify_followup(self, key, proposal, binding, receipt):
         if binding is None or key != proposal['task'] or binding != self.authorize_followup(proposal):

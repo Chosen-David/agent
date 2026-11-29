@@ -6,10 +6,27 @@ import tempfile
 import time
 import unittest
 
-from agent_runtime.cpu_followup import CPUReproduction, canonical, digest
+from agent_runtime.cpu_followup import CPUReproduction, FollowupReconciliationRequired, canonical, digest
 
 
 class CPUFollowupTests(unittest.TestCase):
+    def test_damaged_receipt_requires_reconciliation_without_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root/'producer.py'
+            script.write_text('print(42)')
+            proposal = dict(task='key')
+            adapter = CPUReproduction(root,proposal,script,digest(script.read_bytes()),digest(canonical(42)),10)
+            target = root/adapter.proposal_digest
+            target.mkdir()
+            binding = adapter.authorize_followup(proposal)
+            for data in (b'{', b'null', b'{"returncode":false}'):
+                (target/'receipt.json').write_bytes(data)
+                for operation in (adapter.ensure_followup, adapter.lookup_followup):
+                    with self.assertRaises(FollowupReconciliationRequired):
+                        operation('key',proposal,binding)
+                self.assertEqual(list(target.iterdir()), [target/'receipt.json'])
+
     def test_restart_joins_original_or_reports_changed_producer(self):
         for changed in (False,True):
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp:
