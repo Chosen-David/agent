@@ -177,12 +177,27 @@ class TrainingHost:
             raise RuntimeError('original successor invocation requires reconciliation')
         return response['consumer_session']
 
+    def registered_intent(self):
+        path = self.folder/'source.json'
+        if not path.exists():
+            return None
+        source = read(path)['native']['identity']['context_id']
+        with self.admission.store.transaction() as db:
+            row = db.execute("""SELECT intent,contract FROM mission_continuations
+                WHERE project=? AND mission=? AND source=?""", (*self.scope, source)).fetchone()
+        if row is None:
+            return None
+        contract = json.loads(row['contract'])
+        if contract['external_jobs'] != [self.attempt_ref['claim']] or contract['evidence'] != [self.attempt_ref['request_sha256']]:
+            raise ValueError('unexpected source continuation binding')
+        return row['intent']
+
     def serve(self):
         deadline=self.c['deadline_epoch']
         while time.time()<deadline:
             status=dict(service=process_identity(os.getpid()),at=time.time(),state='waiting-for-source')
-            if (self.folder/'intent.json').exists():
-                intent=read(self.folder/'intent.json')['intent']
+            intent = self.registered_intent()
+            if intent:
                 self.outbox.arm(intent,self.c['supervisor'])
                 state=self.outbox.advance(intent,self)
                 status.update(intent=intent,state=state)
