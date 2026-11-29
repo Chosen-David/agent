@@ -81,6 +81,8 @@ def load_followup_adapter(path, expected_sha256=None):
     names = ('authorize_followup','ensure_followup','verify_followup')
     if not all(callable(namespace.get(name)) for name in names):
         raise ValueError('follow-up adapter requires authorize, ensure and verify callbacks')
+    if callable(namespace.get('lookup_followup')):
+        names += ('lookup_followup',)
     return SimpleNamespace(**{name:namespace[name] for name in names})
 
 
@@ -368,7 +370,8 @@ class TrainingHost:
                     self.check_followup_deadline(key,revision)
                     return adapter.ensure_followup(task,proposal,binding)
             fenced = SimpleNamespace(authorize_followup=authorize,
-                                     ensure_followup=submit,verify_followup=adapter.verify_followup)
+                                     ensure_followup=submit,verify_followup=adapter.verify_followup,
+                                     lookup_followup=getattr(adapter,'lookup_followup',None))
             handoff = ResearchHandoff(self.c['catalog'])
             with closing(handoff.db):
                 try:

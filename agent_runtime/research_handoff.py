@@ -11,6 +11,8 @@ from pathlib import Path
 import sqlite3
 import time
 
+from .cpu_followup import FollowupReconciliationRequired
+
 
 def retained_receipt(raw):
     """Return the settled JSON value, or None when its evidence needs reconciliation."""
@@ -217,7 +219,20 @@ class ResearchHandoff:
                     self.db.execute('INSERT INTO research_followup_results VALUES(?,?,NULL)',(task,packed))
                     self.db.execute("UPDATE research_followup_tasks SET state='dispatched' WHERE task=?",(task,))
                     self._event(proposal['review'],'followup-dispatch',task)
-            result = host.ensure_followup(task,proposal,binding)
+            if row['state'] == 'execution-reconciliation-required':
+                lookup = getattr(host,'lookup_followup',None)
+                result = lookup(task,proposal,binding) if callable(lookup) else None
+                if result is None:
+                    raise FollowupReconciliationRequired('Original submission still lacks a recoverable receipt')
+            else:
+                try:
+                    result = host.ensure_followup(task,proposal,binding)
+                except FollowupReconciliationRequired as error:
+                    with self.db:
+                        self.db.execute("UPDATE research_followup_tasks SET state=? WHERE task=?",
+                                        ('execution-reconciliation-required',task))
+                        self._event(proposal['review'],'execution-reconciliation-required',str(error))
+                    raise
             if result is None:
                 return 'pending'
             if host.verify_followup(task,proposal,binding,result) is not True:

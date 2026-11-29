@@ -89,6 +89,17 @@ class CPUReproduction:
         threading.Thread(target=process.wait,daemon=True).start()
         return None
 
+    def lookup_followup(self, key, proposal, binding):
+        if binding is None or key != proposal['task'] or binding != self.authorize_followup(proposal):
+            raise ValueError('unbound CPU calculation')
+        target = self.directory/self.proposal_digest
+        try:
+            receipt = (target/'receipt.json').read_bytes()
+        except FileNotFoundError:
+            return None
+        sync_directory(target)
+        return json.loads(receipt)
+
     def verify_followup(self, key, proposal, binding, receipt):
         if binding is None or key != proposal['task'] or binding != self.authorize_followup(proposal):
             return False

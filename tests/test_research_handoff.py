@@ -43,6 +43,29 @@ class HandoffIntegration(unittest.TestCase):
         rows = reopened.db.execute('SELECT instruction,state FROM research_followup_tasks').fetchall()
         self.assertEqual([tuple(row) for row in rows], [(reply['next_task'],'dispatched')])
 
+    def test_restarted_reconciliation_only_looks_up_original_receipt(self):
+        from unittest.mock import Mock
+        from agent_runtime.cpu_followup import FollowupReconciliationRequired
+        host = Mock()
+        host.authorize_followup.return_value = {'approved':'yes'}
+        host.ensure_followup.side_effect = FollowupReconciliationRequired('partial output')
+        self.h.record_verified_followup('k','m','endpoint:k',
+            dict(next_task='measure', evidence=['raw'], disposition='adapt'),
+            contract=dict(project='p',revision=1,approval='ticket',contract_sha256='a'*64))
+        with self.assertRaises(FollowupReconciliationRequired):
+            self.h.advance_followup('k',host)
+        reopened = ResearchHandoff(self.h.path)
+        self.addCleanup(reopened.db.close)
+        self.assertEqual(reopened.db.execute('SELECT state FROM research_followup_tasks').fetchone()[0],
+                         'execution-reconciliation-required')
+        host.lookup_followup.return_value = None
+        with self.assertRaises(FollowupReconciliationRequired):
+            reopened.advance_followup('k',host)
+        host.lookup_followup.return_value = {'execution':'original'}
+        host.verify_followup.return_value = True
+        self.assertEqual(reopened.advance_followup('k',host),'completed')
+        host.ensure_followup.assert_called_once()
+
     def test_two_processes_register_one_native_followup(self):
         subprocess_code = """
 import sys
