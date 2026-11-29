@@ -92,3 +92,19 @@ class ProcessRecovery(unittest.TestCase):
             with sqlite3.connect(root/'catalog') as db:
                 self.assertEqual(db.execute('SELECT task,state FROM research_followup_tasks').fetchall(),
                                  [('original','completed')])
+
+    def test_guard_restarts_signal_crash_but_not_an_application_error(self):
+        import sys
+        from unittest.mock import patch
+        from scripts.supervise_training_continuation import guard_service
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = root/'started'
+            child = ("import os,signal,sys; from pathlib import Path; p=Path(sys.argv[1]); "
+                     "seen=p.exists(); p.touch(); "
+                     "sys.exit(0) if seen else os.kill(os.getpid(),signal.SIGKILL)")
+            command = [sys.executable,'-c',child,str(marker)]
+            with patch('scripts.supervise_training_continuation.time.sleep'):
+                self.assertEqual(guard_service(root,'mission-key',command,time.time()+10),0)
+                self.assertEqual(guard_service(root,'mission-key',[sys.executable,'-c','exit(7)'],time.time()+10),7)
+            self.assertEqual(json.loads((root/'service-crashes.json').read_bytes())['failures'],1)

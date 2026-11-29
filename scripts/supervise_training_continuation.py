@@ -9,6 +9,8 @@ import hashlib
 import json
 import os
 import runpy
+import signal
+import subprocess
 from pathlib import Path
 import sys
 import time
@@ -18,6 +20,8 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from agent_runtime.codex_host import AppServer,load_profile
 from agent_runtime.documents import atomic_json
+from agent_runtime.crash_restart import read_crash_state,record_crash
+from agent_runtime.file_lock import try_owner_lock
 from agent_runtime.mission_continuation import Continuations
 from agent_runtime.mission_experiments import bind_experiment,read_attempt,registry_view
 from agent_runtime.mission_outcomes import MissionStartDenied, dispatch_gate, start_fence
@@ -555,18 +559,54 @@ class TrainingHost:
         raise TimeoutError('host observation window expired; reconcile retained intent')
 
 
+def guard_service(folder,identity,command,deadline):
+    """Restart a crashed service process within the original mission and retry budget."""
+    latch = folder/'service-crashes.json'
+    with try_owner_lock(folder/'service-guard.lock') as owner:
+        if not owner:
+            raise RuntimeError('service guard already active')
+        while time.time()<deadline:
+            if read_crash_state(latch,identity)['status']=='blocked':
+                raise RuntimeError('service crash limit reached')
+            code = subprocess.run(command).returncode
+            if code not in (-signal.SIGKILL,-signal.SIGSEGV,-signal.SIGABRT):
+                return code
+            crash = record_crash(latch,identity,code)
+            if crash['retry_seconds'] is None:
+                raise RuntimeError('service crash limit reached')
+            time.sleep(min(crash['retry_seconds'],max(0,deadline-time.time())))
+    raise TimeoutError('service recovery deadline expired')
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint','reconcile_endpoint','reconcile_retired_followup'])
     parser.add_argument('config',type=Path)
     parser.add_argument('--followup-adapter',type=Path,help='trusted executor; ensure_followup must be a short idempotent local submission and return None while pending')
+    parser.add_argument('--guard',action='store_true',help='supervise serve with bounded process-crash recovery')
     args=parser.parse_args()
     folder=args.config.resolve().parent
-    host=TrainingHost(read(args.config),folder)
+    config=read(args.config)
+    if args.guard:
+        if args.mode!='serve':
+            parser.error('--guard requires serve')
+        command=[sys.executable,str(Path(__file__).resolve()),'serve',str(args.config.resolve())]
+        if args.followup_adapter:
+            command.extend(['--followup-adapter',str(args.followup_adapter.resolve(strict=True))])
+        identity=sha([config['project'],config['mission'],config['supervisor'],config['attempt'],command])
+        code=guard_service(folder,identity,command,config['deadline_epoch'])
+        sys.exit(code if code>=0 else 128-code)
+    host=TrainingHost(config,folder)
     if args.followup_adapter:
         host.followup_adapter = load_followup_adapter(args.followup_adapter)
     try:
-        result = getattr(host,args.mode)()
+        if args.mode=='serve':
+            with try_owner_lock(folder/'service-worker.lock') as owner:
+                if not owner:
+                    raise RuntimeError('original service still active')
+                result = host.serve()
+        else:
+            result = getattr(host,args.mode)()
         if result is not None:
             print(result)
     except Exception as exc:
