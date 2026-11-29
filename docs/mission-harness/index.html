@@ -1,0 +1,34 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mission Harness 2.0 · 研发与验收</title><style>
+:root{color:#142e28;background:#faf9f4;font:16px/1.7 "Source Sans 3",system-ui,sans-serif}*{box-sizing:border-box}
+body{margin:0}header,main,footer{width:min(69rem,92vw);margin:auto}header{padding:4rem 0 2.2rem;border-bottom:2px solid #214c40}
+h1,h2{font-family:Georgia,"Noto Serif CJK SC",serif;line-height:1.17}h1{font-size:clamp(2.8rem,7vw,6rem);margin:.1em 0}
+h2{font-size:clamp(1.6rem,3vw,2.4rem);margin:0 0 1rem}h3{margin:.4rem 0}.lede{max-width:52rem;font-size:1.15rem}
+nav{display:flex;gap:1rem;flex-wrap:wrap;margin-top:1.5rem}a{color:#146249;text-underline-offset:.25em}section{padding:2.8rem 0;border-bottom:1px solid #b4c2b8}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr));gap:1rem}.card{padding:1rem 1.3rem;background:#eaf0e8}
+details{border-top:1px solid #bccabf;padding:.9rem 0}summary{cursor:pointer;font-weight:650}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.7rem;border-bottom:1px solid #d5dacf}
+.flow{display:flex;flex-wrap:wrap;gap:.65rem;align-items:center}.flow span{padding:.4rem .8rem;border:1px solid #839a8c;border-radius:.3rem}footer{padding:2rem 0;color:#466057}
+@media print{header{padding:0}nav{display:none}details{break-inside:avoid}details::details-content{display:block}}
+</style>
+<header><h1>Mission Harness 2.0</h1><p class="lede">科研状态、实验与权限跨会话保留。主 AI 可以在外部等待期间退出，由确定性监督器核对作业、唤醒新 Session，并追踪新 Session 对证据的实际消费。</p>
+<p>研发分支 · 2026 年 11 月 29 日 · 整体验收进行中</p><nav><a href="#architecture">控制面</a><a href="#trials">能力评测</a><a href="#production">生产任务</a><a href="#remaining">未决验收</a></nav></header>
+<main><section id="architecture"><h2>从生产故障追到控制面</h2>
+<div class="grid"><div class="card"><h3>旧入口</h3><p>训练认领记录进程与退出；研究账本负责模型准入；任务监督器推进 DAG。项目级 watchdog 的相同证据键曾让两个 Mission 共用一份派发回执。跨会话知识散落在进度记录和各次执行目录。</p></div>
+<div class="card"><h3>新入口</h3><p>合同修订、研究图、决策和退出许可绑定到 Mission。训练状态继续由原注册表负责。通过 claim、owner 和请求摘要关联外部尝试。可折叠工作台与结构化接力包从同一快照读取。</p></div></div>
+<details><summary>合同、状态与终结</summary><p>合同保留原始目标、必做任务和资源授权。并发修订按基础版本竞争。验收摘要绑定合同、科研图和状态版本，要求独立核对必做项、实验口径、基线及约束。资源等待保留唤醒条件；允许的负结果可进入 RESEARCH_EXHAUSTED。</p></details>
+<details><summary>Session 接力时序 · 架构示意</summary><div class="flow"><span>源 Session 提交合同</span>→<span>监督器认领</span>→<span>返回退出许可</span>→<span>确认退出及唤醒条件</span>→<span>找回或创建接替者</span>→<span>验证消费回执</span></div><p>出现未知启动结果时应先核对原始 intent。训练进程有独立的认领和磁盘预留；Session 结束不代表实验结束。</p></details>
+<details><summary>独立意见、调度与资源治理</summary><p>模型意见、验收决定、资源授权和执行结果分别登记。后续任务可以采纳、调整、驳回或推迟意见。宿主将可执行任务绑定至具体能力和预算后派发。取消检查覆盖绑定的训练进程创建和原生模型请求发送。</p></details>
+<p><a href="research.html">调研章节 · 上游源码、实证范围与本库取舍</a></p></section>
+<section id="trials"><h2>能力评测与消融</h2><table><thead><tr><th>问题</th><th>已有运行证据</th></tr></thead><tbody>
+<tr><td>新线程能否完成科研接力？</td><td>CPU 受控试验保留源退出和接替启动的单调时钟、PID、模型回执与等步数对照。两个拒绝退出的试次一并归档。<a href="../../agent_doc/results/mission-native-cpu-trial-004/index.html">四轮记录</a></td></tr>
+<tr><td>接力上下文花费多少？</td><td>历史 V5 Critic 的单轮工具交互可由 CLI 与原始 rollout 对账。恢复试跑将摘要、检索与最终回答分别计费。<a href="../../agent_doc/results/mission-context-v5-pilot/index.html">五组恢复试跑</a></td></tr>
+<tr><td>Critic 给错建议会怎样？</td><td>首轮因证据 ID 不可解析未获消费确认。第二轮新主线程驳回不等步数比较；补做的十二步参考对照与四步负结果均被保留。<a href="../../agent_doc/results/mission-opinion-native-002/followup.json">实际后续诊断</a></td></tr>
+<tr><td>崩溃、重复通知和状态串用如何回归？</td><td>CPU CI 使用真实子进程和 SQLite，变异检查覆盖派发找回、退出许可、接力消费回执、旧剪枝与终结门禁。<a href="../../scripts/check_research_mutation.py">变异定义与失败签名</a></td></tr>
+</tbody></table></section>
+<section id="production"><h2>生产任务与证据边界</h2><div class="grid"><div class="card"><h3>V4 · 性能驱动</h3><p>持久布局、预取、归约、算子与 AdamW 对照保留原尝试。失败记录进入同一视图；性能判断还需核对一致的布局和计时窗口。</p><a href="../../agent_doc/results/mission-v4-v5-registry/V4.html">查看 V4 实验</a></div>
+<div class="card"><h3>V5 · 假设驱动</h3><p>局部谱与 Action Out 方向诊断限定到原矩阵和 holdout 批次。完整训练结论需要对比 Action 与 Video 轨迹，由独立审查核对证据。</p><a href="../../agent_doc/results/mission-v4-v5-registry/V5.html">查看 V5 实验</a></div></div>
+<p>两份实验页是归档采样。运行状态刷新方式见 <a href="../../agent_doc/results/mission-v4-v5-registry/README.md">注册表查询入口</a>。</p></section>
+<section id="remaining"><h2>未决验收</h2><ul><li>生产长任务从原主线程退出到新 Session 消费独立意见并执行下一轮研究的全链路。</li>
+<li>保留场景及旧版、新版同模型对照；完整 Mission 成本、干预次数和质量的多任务不确定性。</li>
+<li>历史模块消融、旧作业恢复、部署切换与回滚演练。当前页面展示的 CPU 和归档证据均有各自的适用范围。</li></ul></section>
+</main><footer>研发状态随独立验收更新。各试验页保留输入、实际回执和复算入口。</footer></html>
