@@ -222,6 +222,30 @@ class TrainingHost:
                                                             reconcile=self.reconcile_review_dispatch,
                     admission_gate=lambda db:dispatch_gate(db,self.scope,bound_revision=revision))
 
+    def consume_endpoint(self):
+        """Consume a sealed standalone endpoint event without inventing a retiring source."""
+        reviewed = self.reviewer()
+        if reviewed is None:
+            return 'waiting-for-review'
+        attempt = self.attempt()
+        if (attempt['recorded_status'],attempt['returncode']) != ('awaiting-validation',0):
+            raise TrainingEndpointError('standalone consumption requires a successful endpoint')
+        revision = self.c.get('existing_contract_revision',1)
+        approved = self.approved_contract(revision)
+        opinion = reviewed['critic_review']
+        key = sha(['endpoint-opinion/v1',*self.scope,revision,self.attempt_ref,self.c['critic_worker'],
+                   opinion['incidence'],sha(opinion)])
+        spec = dict(opinion_mission=self.scope[1],task='decide the next research task from the reviewed endpoint',
+                    cycle=self.attempt_ref['run_id'],contract=approved['acceptance'],contract_revision=revision)
+        response = self.consumer.ensure_opinion_consumption(key,spec,opinion)
+        if response is None:
+            raise SuccessorReconciliationError('standalone successor invocation requires reconciliation')
+        if not self.consumer.verify_opinion_consumption(key,spec,opinion,response):
+            raise SuccessorReconciliationError('standalone successor receipt failed verification')
+        atomic_json(self.folder/'endpoint-consumption.json',dict(key=key,response=response,
+                    contract_revision=revision,attempt=self.attempt_ref))
+        return 'consumed'
+
     def reconcile_review_dispatch(self, incident):
         """Watchdog lookup for a completed critic whose delivery ACK was lost."""
         return self._read_review(expected_incident=incident)
@@ -412,7 +436,7 @@ class TrainingHost:
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode',choices=['source','serve','dispatch_endpoint'])
+    parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint'])
     parser.add_argument('config',type=Path)
     args=parser.parse_args()
     folder=args.config.resolve().parent
