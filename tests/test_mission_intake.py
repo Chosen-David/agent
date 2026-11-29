@@ -71,3 +71,45 @@ class Intake(unittest.TestCase):
                 self.assertFalse(release_readiness(path,'p','one',tmp,'origin',ref,enqueue=True)['release_ready'])
                 summary=status(path,'p','one')
                 self.assertEqual((summary['state'],summary['recorded_state']),('WAITING_DEPENDENCY','READY'))
+
+    def test_rejected_git_push_keeps_successor_waiting_until_remote_accepts(self):
+        import json
+        import subprocess
+        from agent_runtime.mission_intake import release_readiness
+        from agent_runtime.mission_outcomes import migrate
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bare, tree = root/'remote.git', root/'checkout'
+            subprocess.run(['git','init','--bare','-q',str(bare)],check=True)
+            subprocess.run(['git','init','-q','-b','candidate',str(tree)],check=True)
+            def git(*args,check=True):
+                return subprocess.run(['git','-C',str(tree),*args],capture_output=True,text=True,check=check)
+            git('remote','add','origin',str(bare))
+            git('-c','user.name=fixture','-c','user.email=test@localhost','commit','--allow-empty','-qm','accepted')
+            commit = git('rev-parse','HEAD').stdout.strip()
+            ref = 'refs/heads/candidate'
+            store = Store(root/'ledger')
+            request = receive(store,'project','request','验收和推送都成功后执行','host')
+            defer_after(store,'project','request',request['sha256'],'next','prior',
+                        ['acceptance_passed','accepted_revision_remote_push_verified'])
+            with store.transaction() as db:
+                migrate(db)
+                db.execute('CREATE TABLE mission_contract_versions(project,mission,revision)')
+                db.execute("INSERT INTO mission_contract_versions VALUES('project','prior',1)")
+                report = json.dumps(dict(release=dict(commit=commit,remote='origin',ref=ref)))
+                db.execute("INSERT INTO mission_outcomes VALUES('project','prior',1,1,0,'ACHIEVED','accepted',?,?)",
+                           (report,'fixture-acceptance'))
+            def enqueue():
+                return release_readiness(store.path,'project','request',tree,'origin',ref,enqueue=True)
+            hook = bare/'hooks/pre-receive'
+            hook.write_text('#!/bin/sh\nexit 1\n')
+            hook.chmod(0o700)
+            self.assertNotEqual(git('push','origin',ref,check=False).returncode,0)
+            self.assertEqual(enqueue()['waiting_for'],'accepted_revision_remote_push_verified')
+            self.assertEqual(status(store.path,'project','request')['state'],'WAITING_DEPENDENCY')
+            hook.unlink()
+            git('push','origin',ref)
+            self.assertEqual(enqueue()['accepted_commit'],commit)
+            self.assertEqual(enqueue()['state'],'READY')
+            with store.transaction() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM mission_release_dispatch').fetchone()[0],1)
