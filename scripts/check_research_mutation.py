@@ -25,7 +25,7 @@ CASES = [
      'if not host.wake_ready(contract):', "'claimed' != 'armed'"),
     ('mission_continuation', 'test_mission_continuation',
      'ContinuationCrashTests.test_restart_after_external_creation_and_duplicate_wake',
-     'if verify(intent, session, json.loads(row[\'contract\']), receipt) is not True:',
+     'if verify(intent, session, json.loads(contract), json.loads(packed)) is not True:',
      'if False:', 'PermissionError not raised'),
     ('mission_state', 'test_mission_graph',
      'MissionGraphTests.test_counterevidence_survives_prune_restart_and_retry',
