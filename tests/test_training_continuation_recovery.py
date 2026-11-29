@@ -347,6 +347,11 @@ class SourceRecovery(unittest.TestCase):
                 host.successor_graph_changes('first',[1,1])
             append(2)
             self.assertEqual(host.successor_graph_changes('first',[1,1]), changes)
+            with store.transaction() as db:
+                db.execute("UPDATE mission_graph_events SET payload=? WHERE project=? AND mission=? AND revision=2",
+                           (json.dumps(dict(summary='different conclusion',links={})),*host.scope))
+            with self.assertRaisesRegex(SuccessorReconciliationError, 'sealed successor graph history changed'):
+                host.successor_graph_changes('first',[1,1])
 
 
     def test_registered_versions_deliver_their_original_evidence_format(self):

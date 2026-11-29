@@ -513,18 +513,23 @@ class TrainingHost:
             db.execute("""CREATE TABLE IF NOT EXISTS successor_graph_bounds (
                 project TEXT, mission TEXT, intent TEXT, graph_revision INTEGER NOT NULL,
                 PRIMARY KEY(project,mission,intent))""")
-            db.execute("""INSERT OR IGNORE INTO successor_graph_bounds
+            if 'events_sha256' not in {row[1] for row in db.execute('PRAGMA table_info(successor_graph_bounds)')}:
+                db.execute('ALTER TABLE successor_graph_bounds ADD COLUMN events_sha256 TEXT')
+            db.execute("""INSERT OR IGNORE INTO successor_graph_bounds(project,mission,intent,graph_revision)
                 SELECT ?,?,?,coalesce(max(revision),0) FROM mission_graph_events
                 WHERE project=? AND mission=?""", (*self.scope,intent,*self.scope))
-            head, = db.execute("""SELECT graph_revision FROM successor_graph_bounds
+            head, sealed_digest = db.execute("""SELECT graph_revision,events_sha256 FROM successor_graph_bounds
                 WHERE project=? AND mission=? AND intent=?""", (*self.scope,intent)).fetchone()
             if head < basis[1]:
                 raise SuccessorReconciliationError('graph history precedes the retirement revision')
             changes = []
+            events_hash = hashlib.sha256()
             for revision, contract_revision, node, kind, payload in db.execute("""
                     SELECT revision,contract_revision,node,kind,payload FROM mission_graph_events
                     WHERE project=? AND mission=? AND revision>? AND revision<=? ORDER BY revision""",
                     (*self.scope,basis[1],head)):
+                events_hash.update(json.dumps([revision,contract_revision,node,kind,payload],
+                                             separators=(',', ':')).encode())
                 data = json.loads(payload)
                 entry = dict(revision=revision, contract_revision=contract_revision, id=node,
                              kind=kind, summary=data['summary'], links=data['links'])
@@ -535,6 +540,12 @@ class TrainingHost:
                 changes.append(entry)
             if len(changes) != head-basis[1]:
                 raise SuccessorReconciliationError('incomplete successor graph history')
+            checksum = events_hash.hexdigest()
+            if sealed_digest is None:
+                db.execute("""UPDATE successor_graph_bounds SET events_sha256=?
+                    WHERE project=? AND mission=? AND intent=?""", (checksum,*self.scope,intent))
+            elif sealed_digest != checksum:
+                raise SuccessorReconciliationError('sealed successor graph history changed')
         return dict(since=basis[1],through=head,nodes=changes)
 
     def spec(self, intent):
