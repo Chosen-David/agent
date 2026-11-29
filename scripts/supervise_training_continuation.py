@@ -61,20 +61,40 @@ class TrainingHost:
             raise ValueError('attempt superseded or provenance changed')
         return result
 
+    def bind_source(self):
+        c = self.c
+        spec = c['contract']
+        approved = c['contract_approval']
+        node = self.attempt_ref['run_id']
+        if 'existing_contract_revision' in c:
+            revision = c['existing_contract_revision']
+            with self.admission.store.transaction() as db:
+                snapshot = self.graph.read_snapshot(db)
+                row = db.execute("""SELECT approval,body FROM mission_contract_versions
+                    WHERE project=? AND mission=? AND revision=?""", (*self.scope,revision)).fetchone()
+            if (type(revision) is not int or snapshot['basis'][0] != revision or not row or
+                    row['approval'] != approved['id'] or snapshot['contract'] != spec or
+                    hashlib.sha256(row['body'].encode()).hexdigest() != approved['sha256']):
+                raise ValueError('existing mission contract differs from the selected approval')
+            matches = [n for n in snapshot['nodes'] if n['id'] == node and n['kind'] == 'experiment'
+                       and n['contract_revision'] == revision and n['source'] == self.attempt_ref]
+            if len(matches) != 1:
+                raise ValueError('missing pinned experiment on the selected contract revision')
+            return node, revision
+        # This contract was frozen by the deploying host to the approved user
+        # scope. Model outputs cannot select the receipt, DB or resource policy.
+        record_contract(self.admission.store,*self.scope,spec,expected_revision=0,approval=approved['id'],
+                        verify_approval=lambda p,m,v,d,a: (p,m,v,d,a)==(*self.scope,0,approved['sha256'],approved['id']))
+        self.graph.append('endpoint-question','question',spec['original_goal'],links={},basis=(1,0))
+        bind_experiment(self.graph,c['catalog'],node=node,summary='Existing registered training',
+                        tests=['endpoint-question'],basis=(1,1),claim=self.attempt_ref['claim'],owner=self.attempt_ref['owner'])
+        return node, 1
+
     def source(self):
         c=self.c
         if self.attempt()['recorded_status']!='running':
             raise RuntimeError('cannot bootstrap long-wait trial without a running producer')
-        # This contract was frozen by the deploying host to the approved user
-        # scope. Model outputs cannot select the receipt, DB or resource policy.
-        spec=c['contract']
-        approved=c['contract_approval']
-        record_contract(self.admission.store,*self.scope,spec,expected_revision=0,approval=approved['id'],
-                        verify_approval=lambda p,m,v,d,a: (p,m,v,d,a)==(*self.scope,0,approved['sha256'],approved['id']))
-        node=self.attempt_ref['run_id']
-        self.graph.append('endpoint-question','question',spec['original_goal'],links={},basis=(1,0))
-        bind_experiment(self.graph,c['catalog'],node=node,summary='Existing registered training',
-                        tests=['endpoint-question'],basis=(1,1),claim=self.attempt_ref['claim'],owner=self.attempt_ref['owner'])
+        node, revision = self.bind_source()
         worker=dict(identity=c['source_worker'],task='handoff active training',branch=git(ROOT,'symbolic-ref','--short','HEAD'),
                     worktree=str(ROOT),output=str(self.folder))
         if not self.admission.reserve(worker,parent=None,project=self.scope[0],mission=self.scope[1],
@@ -94,7 +114,7 @@ class TrainingHost:
                         'CPU-only task after receipt. Do not request a duplicate launch.\n'+json.dumps(packet, ensure_ascii=False, separators=(',', ':')))
                 sent=True
                 identity,answer,receipt=server.run(c['model'],prompt,schema,ROOT,
-                    start_fence=start_fence(self.admission.store,*self.scope,bound_revision=1))
+                    start_fence=start_fence(self.admission.store,*self.scope,bound_revision=revision))
                 known_usage=receipt['usage']['total']['totalTokens']
                 source=identity['context_id']
                 source_record = dict(native=receipt,answer=answer,process=process_identity(server.process.pid),
