@@ -70,3 +70,6 @@ jobs:
         env:
           TEST_SUITES: ${{ matrix.suites }}
         run: python -B scripts/run_ci_tests.py $TEST_SUITES -v
+      - name: Verify the recovery regression detects lost reconciliation
+        if: matrix.layer == 'recovery-and-contention'
+        run: python -B scripts/check_research_mutation.py
