@@ -84,6 +84,25 @@ class SourceRecovery(unittest.TestCase):
                     with self.assertRaisesRegex(ReviewSealError, 'contract revision'):
                         host.reviewer()
 
+    def test_waiting_service_checks_live_state_without_rebinding_each_poll(self):
+        import time
+        from unittest.mock import Mock
+        from scripts.supervise_training_continuation import TrainingEndpointError
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.c = dict(deadline_epoch=time.time()+10, supervisor='host', poll_seconds=0)
+            host.attempt_ref = dict(claim='job')
+            host.registered_intent = Mock(side_effect=[None,'original'])
+            host.outbox = Mock()
+            host.outbox.advance.side_effect = ['armed','armed',TrainingEndpointError('failed')]
+            with patch('scripts.supervise_training_continuation.time.sleep'):
+                host.serve()
+            self.assertEqual(host.registered_intent.call_count,2)
+            host.outbox.arm.assert_called_once_with('original','host')
+            self.assertEqual(host.outbox.advance.call_count,3)
+            host.outbox.record_incident.assert_called_once()
+
     def test_failed_training_persists_status_without_dispatch_or_critic(self):
         import time
         from unittest.mock import Mock

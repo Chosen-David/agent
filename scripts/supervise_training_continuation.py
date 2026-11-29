@@ -264,9 +264,13 @@ class TrainingHost:
 
     def serve(self):
         deadline=self.c['deadline_epoch']
+        intent = None
         while time.time()<deadline:
             status=dict(service=process_identity(os.getpid()),at=time.time(),state='waiting-for-source')
-            intent = self.registered_intent()
+            if intent is None:
+                intent = self.registered_intent()
+                if intent:
+                    self.outbox.arm(intent,self.c['supervisor'])
             if not intent:
                 error_path = self.folder/'source-error.json'
                 if error_path.exists():
@@ -274,7 +278,6 @@ class TrainingHost:
                     atomic_json(self.folder/'service.json', status)
                     return
             if intent:
-                self.outbox.arm(intent,self.c['supervisor'])
                 try:
                     state=self.outbox.advance(intent,self)
                 except TrainingEndpointError as error:
