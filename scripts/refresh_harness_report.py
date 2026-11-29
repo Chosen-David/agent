@@ -20,6 +20,29 @@ BEGIN = '<!-- production-snapshot:begin -->'
 END = '<!-- production-snapshot:end -->'
 
 
+def successor_trials(trials):
+    archive = trials/'successor-contract-ablation'
+    rows = []
+    counts = {}
+    for record in sorted(archive.glob('trial-*/answer.json')):
+        sample = json.loads(record.read_text())
+        revision = sample['revision']
+        usage = sample['receipt']['usage']['total']
+        counts.setdefault(revision, []).append(usage['inputTokens'])
+        checks = sample['tests']
+        href = '../../agent_doc/results/mission-context-v5-pilot/successor-contract-ablation/' + record.parent.name + '/answer.json'
+        rows.append(f"<tr><td><a href='{escape(href)}'>{escape(record.parent.name)}</a></td>"
+                    f"<td>{usage['inputTokens']:,}</td><td>{usage['cachedInputTokens']:,}</td>"
+                    f"<td>{usage['outputTokens']:,}</td><td>{sum(checks.values())}/{len(checks)}</td></tr>")
+    baseline = median(counts['fead3f5a'])
+    change = (baseline - median(counts['a44b34cd'])) / baseline
+    return ('<details><summary>V5 后继 Session 合同上下文消融</summary>'
+            f'<p>同一恢复题，两个版本各自的输入中位数相差 {change:.2%}（相对基线）。'
+            '四项判据分别检查 Action Loss、合同修订、基线与完整训练结论。每行链接到原始回执。</p>'
+            '<table><thead><tr><th>试次与版本</th><th>累计输入</th><th>其中缓存输入</th>'
+            '<th>输出</th><th>通过判据</th></tr></thead><tbody>'+''.join(rows)+'</tbody></table></details>')
+
+
 def render(ledger, catalog, scopes, trials):
     cards = []
     with closing(sqlite3.connect(ledger.resolve(strict=True).as_uri()+'?mode=ro',uri=True)) as db:
@@ -103,7 +126,7 @@ def render(ledger, catalog, scopes, trials):
                      '<a href="../../agent_doc/results/mission-v4-v5-registry/graph-rollback.json">'
                      '原始观测、哈希与独立核验</a></details>')
     return ('<section id="production-snapshot"><h2>生产 Mission 与上下文试验快照</h2>'
-            +''.join(cards)+rollback_view+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
+            +''.join(cards)+rollback_view+successor_trials(trials)+'<details><summary>V5 归档恢复题 · A–E 实测</summary>'
             '<p>同一开发题的重复试验，输入为各阶段服务端计数。通过率仅适用于该题。</p>'
             '<table><thead><tr><th>方案</th><th>试验数</th><th>输入中位数</th><th>输入范围</th>'
             '<th>缓存输入中位数</th><th>非缓存输入中位数</th><th>输出中位数</th>'
