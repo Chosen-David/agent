@@ -4,6 +4,7 @@ The registry owns mutable process and exit state. The graph retains immutable
 attempt identities. Archived attempts never acquire a replacement's live status.
 """
 from contextlib import closing, contextmanager
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -62,11 +63,22 @@ def registry_view(snapshot, database):
     with _read_registry(database) as db:
         result = dict(experiment_observations=_observations(snapshot,db))
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_followup_contracts'").fetchone():
-            rows = db.execute("""SELECT f.task,f.instruction,f.state,c.revision
+            rows = db.execute("""SELECT f.task,f.instruction,f.state,c.revision,r.receipt
                 FROM research_followup_tasks f JOIN research_followup_contracts c ON f.task=c.task
+                LEFT JOIN research_followup_results r ON r.task=f.task
                 WHERE c.project=? AND f.mission=? ORDER BY f.rowid""",
                 (snapshot['project'],snapshot['mission']))
-            proposals = [dict(row) for row in rows]
+            proposals = []
+            for row in rows:
+                task = dict(row)
+                receipt = task.pop('receipt')
+                if receipt is not None:
+                    task['receipt_sha256'] = hashlib.sha256(receipt.encode()).hexdigest()
+                    result_ref = json.loads(receipt)
+                    if isinstance(result_ref, dict):
+                        task['result_reference'] = {k:result_ref[k] for k in ('path','sha256','scope','verifier')
+                                                    if isinstance(result_ref.get(k), str)}
+                proposals.append(task)
             if proposals:
                 result['followup_tasks'] = proposals
         return result

@@ -216,7 +216,9 @@ def render_human(snapshot, state_hash):
     reconciliation = ''.join(details(entry['state'],escape(entry['intent'])+' · '+escape(entry['first_seen']))
                              for entry in snapshot.get('opinion_reconciliation',[]))
     followups = ''.join(details(f"{t['state']} · revision {t['revision']}",
-        f"<p>{escape(t['instruction'])}</p><p>{escape(t['task'])}</p>") for t in snapshot.get('followup_tasks', []))
+        f"<p>{escape(t['instruction'])}</p><p>{escape(t['task'])}</p>"
+        + (f"<p>Receipt SHA-256 <code>{escape(t['receipt_sha256'])}</code></p>"
+           f"<p>{escape(t.get('result_reference', {}))}</p>" if 'receipt_sha256' in t else '')) for t in snapshot.get('followup_tasks', []))
     title = escape(snapshot['mission'])
     document = f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
