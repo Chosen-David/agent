@@ -49,3 +49,27 @@ class OpinionContext(unittest.TestCase):
             path.write_text(json.dumps(packet))
             with self.assertRaisesRegex(ValueError,'packet digest'):
                 archived_evidence(path,**args)
+
+    def test_signed_response_requires_bound_mission_and_actionable_text(self):
+        from agent_runtime.native_opinion import NativeOpinionConsumer
+        from agent_runtime.plan_review import sha
+        consumer = NativeOpinionConsumer.__new__(NativeOpinionConsumer)
+        consumer.mission = 'm'
+        consumer.load_evidence = lambda spec: {'raw': 'endpoint'}
+        spec = {'opinion_mission': 'm'}
+        packet = consumer._packet(spec, 'critic')
+        for task, reason, mission, intent, valid in [
+            ('compare', 'gap', 'm', 'k', True),
+            ('  ', 'gap', 'm', 'k', False),
+            ('compare', '', 'm', 'k', False),
+            ('compare', 'gap', 'other', 'k', False),
+            ('compare', 'gap', 'm', 'other', False),
+        ]:
+            reply = dict(next_task=task, reason=reason, disposition='adapt', evidence=['raw'])
+            response = dict(reply, mission=mission, intent=intent, consumer_session='session')
+            native = dict(identity={'context_id': 'session'}, status='completed', tools=[],
+                          response_sha256=sha(reply))
+            row = dict(response=json.dumps(response), native=json.dumps(native), packet_sha256=sha(packet))
+            consumer._receipt = lambda key: row
+            with self.subTest(task=task, reason=reason, mission=mission, intent=intent):
+                self.assertEqual(consumer.verify_opinion_consumption('k', spec, 'critic', response), valid)

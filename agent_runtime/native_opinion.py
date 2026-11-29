@@ -141,7 +141,10 @@ class NativeOpinionConsumer:
         native = json.loads(row['native'])
         packet = self._packet(spec,opinion)
         reply = {k:response[k] for k in SCHEMA['required']}
-        return (native['identity']['context_id']==response['consumer_session']
+        return (all(isinstance(reply[field], str) and reply[field].strip()
+                    for field in ('reason', 'next_task'))
+                and response['intent']==key and response['mission']==self.mission
+                and native['identity']['context_id']==response['consumer_session']
                 and native['status']=='completed' and native['tools']==[]
                 and native['response_sha256']==sha(reply) and row['packet_sha256']==sha(packet)
                 and bool(response['evidence']) and set(response['evidence'])<=packet['evidence'].keys())
