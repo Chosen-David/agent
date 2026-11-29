@@ -223,7 +223,11 @@ class TrainingHost:
                                                             reconcile=self.reconcile_review_dispatch,
                     admission_gate=lambda db:dispatch_gate(db,self.scope,bound_revision=revision))
 
-    def consume_endpoint(self):
+    def reconcile_endpoint(self):
+        """Recover a completed successor delivery without acquiring a model slot."""
+        return self.consume_endpoint(lookup_only=True)
+
+    def consume_endpoint(self, *, lookup_only=False):
         """Consume a sealed standalone endpoint event without inventing a retiring source."""
         reviewed = self.reviewer()
         if reviewed is None:
@@ -238,7 +242,12 @@ class TrainingHost:
                    opinion['incidence'],sha(opinion)])
         spec = dict(opinion_mission=self.scope[1],task='decide the next research task from the reviewed endpoint',
                     cycle=self.attempt_ref['run_id'],contract=approved['acceptance'],contract_revision=revision)
-        response = self.consumer.ensure_opinion_consumption(key,spec,opinion)
+        if lookup_only:
+            response = self.consumer.lookup_opinion_consumption(key,spec)
+            if response is None:
+                return 'waiting-for-original-receipt'
+        else:
+            response = self.consumer.ensure_opinion_consumption(key,spec,opinion)
         if response is None:
             return self.consumer.pending_endpoint(key)
         if not self.consumer.verify_opinion_consumption(key,spec,opinion,response):
@@ -440,7 +449,7 @@ class TrainingHost:
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint'])
+    parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint','reconcile_endpoint'])
     parser.add_argument('config',type=Path)
     args=parser.parse_args()
     folder=args.config.resolve().parent

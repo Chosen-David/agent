@@ -12,6 +12,21 @@ from scripts.supervise_training_continuation import TrainingHost
 
 
 class SourceRecovery(unittest.TestCase):
+    def test_endpoint_reconciliation_never_starts_a_missing_successor(self):
+        from unittest.mock import Mock
+        host = TrainingHost.__new__(TrainingHost)
+        host.reviewer = lambda: {'critic_review': {'incidence':'incident'}}
+        host.attempt = lambda: {'recorded_status':'awaiting-validation','returncode':0}
+        host.approved_contract = lambda revision: {'acceptance':'approved'}
+        host.c = {'critic_worker':'critic'}
+        host.scope = ('p','m')
+        host.attempt_ref = {'run_id':'run'}
+        host.consumer = Mock()
+        host.consumer.lookup_opinion_consumption.return_value = None
+        self.assertEqual(host.reconcile_endpoint(), 'waiting-for-original-receipt')
+        host.consumer.ensure_opinion_consumption.assert_not_called()
+        host.consumer.pending_endpoint.assert_not_called()
+
     def test_recover_original_contract_after_receipt_before_prepare(self):
         with tempfile.TemporaryDirectory() as tmp:
             host = TrainingHost.__new__(TrainingHost)
