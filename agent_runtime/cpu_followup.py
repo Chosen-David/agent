@@ -4,6 +4,7 @@ The operator supplies a trusted Python producer and an independently validated
 reference. The proposal never selects a program. A missing completion record
 after submission requires reconciliation against the original directory.
 """
+import fcntl
 import hashlib
 import json
 import os
@@ -40,19 +41,29 @@ class CPUReproduction:
         if key != proposal['task'] or binding != self.authorize_followup(proposal):
             raise ValueError('unbound CPU calculation')
         target = self.directory / self.proposal_digest
-        try:
-            target.mkdir(mode=0o700)
-        except FileExistsError:
-            receipt = target/'receipt.json'
+        receipt = target/'receipt.json'
+        if receipt.exists():
+            return json.loads(receipt.read_bytes())
+        lease = target.with_suffix('.launch-lock')
+        if target.exists() and not lease.exists():
+            # Existing submissions by the pre-lock runner may still be live.
+            return None
+        with lease.open('a+b') as owner:
+            try:
+                fcntl.flock(owner,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return None
             if receipt.exists():
                 return json.loads(receipt.read_bytes())
-            return None
-        # The exclusive directory reserves this effect even if the caller dies
-        # during spawn. Never adopt output from an unrelated calculation.
-        process = subprocess.Popen([sys.executable,'-I',__file__,str(target),canonical(binding).decode()],
-                                   cwd=target, start_new_session=True, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                   env=dict(PATH=os.defpath,CUDA_VISIBLE_DEVICES=''))
+            target.mkdir(mode=0o700,exist_ok=True)
+            if any(target.iterdir()):
+                raise RuntimeError('CPU producer left artifacts without a receipt; reconcile original output')
+            # The helper inherits the same locked file description before the
+            # submitter can exit. Closing the parent descriptor transfers ownership.
+            process = subprocess.Popen([sys.executable,'-I',__file__,str(target),canonical(binding).decode()],
+                                       cwd=target, start_new_session=True, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       pass_fds=(owner.fileno(),),env=dict(PATH=os.defpath,CUDA_VISIBLE_DEVICES=''))
         threading.Thread(target=process.wait,daemon=True).start()
         return None
 

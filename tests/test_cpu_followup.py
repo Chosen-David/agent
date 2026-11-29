@@ -73,3 +73,33 @@ class CPUFollowupTests(unittest.TestCase):
             self.assertEqual(successor.returncode,0)
             receipt = json.loads((target/'receipt.json').read_bytes())
             self.assertEqual((target/'launches').read_text().splitlines(),[str(receipt['producer_pid'])])
+
+    def test_pre_spawn_death_releases_claim_for_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root/'worker.py'
+            script.write_text('print(42)')
+            proposal = dict(task='key')
+            adapter = CPUReproduction(root,proposal,script,digest(script.read_bytes()),digest(canonical(42)),10)
+            binding = adapter.authorize_followup(proposal)
+            host = """import os,sys
+from pathlib import Path
+from unittest.mock import patch
+from agent_runtime.cpu_followup import CPUReproduction,canonical,digest
+root=Path(sys.argv[1]);script=root/'worker.py';p=dict(task='key')
+a=CPUReproduction(root,p,script,digest(script.read_bytes()),digest(canonical(42)),10)
+with patch('agent_runtime.cpu_followup.subprocess.Popen',side_effect=lambda *a,**k: os._exit(74)):
+    a.ensure_followup('key',p,a.authorize_followup(p))
+"""
+            crashed = subprocess.run([sys.executable,'-c',host,str(root)],
+                                     cwd=Path(__file__).resolve().parents[1],timeout=10)
+            self.assertEqual(crashed.returncode,74)
+            target = root/adapter.proposal_digest
+            self.assertEqual(list(target.iterdir()),[])
+            for _ in range(100):
+                result = adapter.ensure_followup('key',proposal,binding)
+                if result is not None:
+                    break
+                time.sleep(.05)
+            self.assertIsNotNone(result)
+            self.assertTrue(adapter.verify_followup('key',proposal,binding,result))
