@@ -24,6 +24,8 @@ class ResearchHandoff:
           created REAL, deadline REAL, receipt TEXT, reason TEXT);
         CREATE TABLE IF NOT EXISTS research_events(
           seq INTEGER PRIMARY KEY, task TEXT, at REAL, state TEXT, reason TEXT);
+        CREATE TABLE IF NOT EXISTS research_opinion_consumption(
+          task TEXT PRIMARY KEY, intent TEXT UNIQUE NOT NULL, receipt TEXT);
         CREATE TABLE IF NOT EXISTS research_services(
           pool TEXT PRIMARY KEY, heartbeat REAL, available INTEGER, reason TEXT);
         """)
@@ -45,6 +47,9 @@ class ResearchHandoff:
                 raise ValueError('missing handoff field '+name)
         if type(spec.get('takeover')) is not bool or not isinstance(spec.get('dependencies'),list):
             raise ValueError('explicit takeover policy and dependencies required')
+        if 'opinion_mission' in spec and (not isinstance(spec['opinion_mission'], str)
+                                         or not spec['opinion_mission'].strip()):
+            raise ValueError('opinion consumption requires a mission identity')
         if spec['task'] in spec['dependencies'] or not all(isinstance(d,str) and d for d in spec['dependencies']):
             raise ValueError('invalid review dependency')
 
@@ -133,6 +138,57 @@ class ResearchHandoff:
                 yield False
             else:yield True
 
+    def _consume_opinion(self, spec, opinion, host):
+        """Persist delivery intent before asking the owning host for a primary session.
+
+        Called under the review's process lock. A lost reply is recovered from
+        the original execution. Failure to find it never authorizes a new call.
+        """
+        task = spec['task']
+        if not all(callable(getattr(host, name, None)) for name in
+                   ('consume_opinion','lookup_opinion_consumption','verify_opinion_consumption')):
+            return 'opinion-backend-unavailable'
+        key = hashlib.sha256(json.dumps([spec, opinion], sort_keys=True,
+                                        separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+        with self.db:
+            prior = self.db.execute('SELECT intent,receipt FROM research_opinion_consumption WHERE task=?',
+                                    (task,)).fetchone()
+            if prior is None:
+                self.db.execute('INSERT INTO research_opinion_consumption VALUES(?,?,NULL)', (task,key))
+                self._event(task, 'opinion-intent', key)
+            elif prior['intent'] != key:
+                return 'opinion-binding-changed'
+            elif prior['receipt'] is not None:
+                return 'opinion-consumed'
+        try:
+            if prior is None:
+                response = host.consume_opinion(key, spec, opinion)
+            else:
+                response = host.lookup_opinion_consumption(key, spec)
+            if response is None:
+                return 'awaiting-opinion-receipt'
+            if (not isinstance(response, dict) or response.get('intent') != key
+                    or response.get('mission') != spec['opinion_mission']
+                    or response.get('disposition') not in ('adopt','adapt','reject','defer')
+                    or any(not isinstance(response.get(field), str) or not response[field].strip()
+                           for field in ('consumer_session','reason','next_task'))
+                    or not isinstance(response.get('evidence'), list) or not response['evidence']
+                    or not all(isinstance(ref, str) and ref.strip() for ref in response['evidence'])
+                    or host.verify_opinion_consumption(key,spec,opinion,response) is not True):
+                return 'unverified-opinion-receipt'
+            encoded = json.dumps(response, sort_keys=True, allow_nan=False)
+        except Exception as exc:
+            # Preserve the scientific verdict; never route an ambiguous delivery
+            # through the reviewer dispatch path.
+            with self.db:
+                self._event(task,'opinion-delivery-error',type(exc).__name__)
+            return 'awaiting-opinion-receipt'
+        with self.db:
+            self.db.execute('UPDATE research_opinion_consumption SET receipt=? WHERE task=? AND intent=?',
+                            (encoded,task,key))
+            self._event(task,'opinion-consumed',key)
+        return 'opinion-consumed'
+
     def advance(self,task,host,*,human=None):
         with self.lock(task) as owned:
             if not owned:return 'busy'
@@ -140,6 +196,19 @@ class ResearchHandoff:
             if not row:raise KeyError(task)
             spec=json.loads(row['spec'])
             state=row['state']
+            if 'opinion_mission' in spec and state in ('passed','rejected','repair'):
+                opinion = json.loads(row['receipt'])
+                try:
+                    valid = host.valid(spec,opinion)
+                except Exception:
+                    return 'opinion-backend-unavailable'
+                if valid is not True:
+                    return 'stale-opinion'
+                consumption = self._consume_opinion(spec,opinion,host)
+                if consumption != 'opinion-consumed':
+                    return consumption
+                if state in ('rejected','repair'):
+                    return state
             if state in ('rejected','repair'):
                 handler=getattr(host,'remediate',None)
                 if handler:handler(spec,json.loads(row['receipt']))
@@ -183,7 +252,7 @@ class ResearchHandoff:
             verdict=receipt['decision']
             if verdict not in ('passed','rejected','repair'):raise ValueError('unknown review outcome')
             self._set(task,verdict,receipt['reason'],receipt)
-            if verdict in ('rejected','repair'):
+            if verdict in ('rejected','repair') and 'opinion_mission' not in spec:
                 handler=getattr(host,'remediate',None)
                 if handler:handler(spec,receipt)
             return verdict

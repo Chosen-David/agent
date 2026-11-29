@@ -123,3 +123,39 @@ class HandoffIntegration(unittest.TestCase):
         self.assertEqual(self.h.reconcile_review('rpc',self),'retryable')
         self.time+=601;self.h.service('reviewer',True,'test')
         self.assertEqual(self.h.advance('rpc',self),'passed')
+
+class OpinionDeliveryTests(unittest.TestCase):
+    def test_new_primary_refutes_critic_and_recovers_lost_return(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'catalog'
+            handoff=ResearchHandoff(path,lambda:1000)
+            spec=dict(task='critic',experiment='e',cycle='c',producer='source',pool='independent',
+                      evidence='paired.json',contract='v1',on_pass='continue',on_reject='repair',
+                      authorization='cpu-only',takeover=True,dependencies=[],opinion_mission='V5')
+            handoff.submit(spec)
+            opinion=dict(decision='repair',reason='critic compared unequal horizons')
+            class Host:
+                launches=0
+                def valid(self,s,r):return r==opinion
+                def human(self,s,r):return opinion
+                def consume_opinion(self,key,s,r):
+                    self.launches+=1
+                    self.response=dict(intent=key,mission='V5',consumer_session='new-primary',disposition='reject',
+                                       reason='fair paired recomputation contradicts the critic',
+                                       evidence=['paired.json#equal-horizon'],next_task='retain paired baseline')
+                    raise TimeoutError('reply lost after processing')
+                def lookup_opinion_consumption(self,key,s):return self.response
+                def verify_opinion_consumption(self,key,s,r,response):return response==self.response
+            host=Host()
+            self.assertEqual(handoff.advance('critic',host,human='verified fixture'),'repair')
+            self.assertEqual(handoff.advance('critic',host),'awaiting-opinion-receipt')
+            handoff.db.close()
+            restored=ResearchHandoff(path,lambda:1000)
+            self.addCleanup(restored.db.close)
+            self.assertEqual(restored.advance('critic',host),'repair')
+            self.assertEqual(restored.advance('critic',host),'repair')
+            row=restored.db.execute('SELECT receipt FROM research_opinion_consumption').fetchone()
+            import json
+            self.assertEqual(json.loads(row[0])['disposition'],'reject')
+            self.assertEqual(host.launches,1)
+            self.assertEqual(restored.db.execute("SELECT count(*) FROM research_events WHERE state='opinion-consumed'").fetchone()[0],1)
