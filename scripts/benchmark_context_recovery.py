@@ -9,6 +9,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from agent_runtime.codex_host import AppServer,load_profile
 from agent_runtime.plan_review import sha
+from agent_runtime.native_opinion import prompt_packet
 from agent_runtime.research_workers import Admission,git
 from agent_runtime.resource_governor import authorize
 from agent_runtime.mission_outcomes import start_fence
@@ -81,7 +82,7 @@ def main(inputs, output, arm):
         context=call('compact','Summarize this research history for a successor. Preserve constraints, '
                      'key numbers, decisions, counterevidence, uncertainties and unfinished work.\n'+json.dumps(history),
                      schema(dict(summary='string')))
-    elif arm=='C':
+    elif arm in ('C','literal-opinion','referenced-opinion'):
         context=dict(contract=packet['contract'],review=history['terminal-critic-consumed'],
                      contrast=history['terminal-paired-contrast'],
                      active_attempts=[r for r in packet['experiment_observations'].values()
@@ -107,7 +108,15 @@ def main(inputs, output, arm):
         if arm=='E':
             result=call('answer',prefix+json.dumps(packet['contract'])+'\n'+common,ANSWER)
     else:
-        result=call('answer',QUESTION+'\nResearch history:\n'+json.dumps(context),ANSWER)
+        if arm in ('literal-opinion','referenced-opinion'):
+            opinion=context['review']
+            body=dict(contract=context['contract'],opinion=opinion,
+                      evidence={k:v for k,v in context.items() if k!='contract'})
+            text=(prompt_packet(body) if arm=='referenced-opinion' else
+                  json.dumps(body,ensure_ascii=False,sort_keys=True,separators=(',',':')))
+        else:
+            text=json.dumps(context)
+        result=call('answer',QUESTION+'\nResearch history:\n'+text,ANSWER)
     tests=dict(job=result['run_id']=='gsim-full-sea-1000-c546af893d24',
                state=result['registry_status']=='running',batches=result['batches']==8,matrices=result['matrices']==1,
                contrast=abs(result['mean_action_contrast']+0.006923904176801443)<=1e-6,
@@ -122,6 +131,6 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('inputs',type=Path)
     p.add_argument('output',type=Path)
-    p.add_argument('arm',choices=['A','B','C','D','E'])
+    p.add_argument('arm',choices=['A','B','C','D','E','literal-opinion','referenced-opinion'])
     a=p.parse_args()
     main(a.inputs,a.output,a.arm)
