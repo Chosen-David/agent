@@ -568,7 +568,17 @@ def guard_service(folder,identity,command,deadline):
         while time.time()<deadline:
             if read_crash_state(latch,identity)['status']=='blocked':
                 raise RuntimeError('service crash limit reached')
+            # A restarted guard may inherit a live worker from its predecessor.
+            # Probe the worker lock before spawning; the child checks it again.
+            with try_owner_lock(folder/'service-worker.lock') as available:
+                pass
+            if not available:
+                time.sleep(min(5,max(0,deadline-time.time())))
+                continue
             code = subprocess.run(command).returncode
+            if code == os.EX_TEMPFAIL:
+                time.sleep(min(5,max(0,deadline-time.time())))
+                continue
             if code not in (-signal.SIGKILL,-signal.SIGSEGV,-signal.SIGABRT):
                 return code
             crash = record_crash(latch,identity,code)
@@ -603,7 +613,7 @@ if __name__=='__main__':
         if args.mode=='serve':
             with try_owner_lock(folder/'service-worker.lock') as owner:
                 if not owner:
-                    raise RuntimeError('original service still active')
+                    sys.exit(os.EX_TEMPFAIL)
                 result = host.serve()
         else:
             result = getattr(host,args.mode)()

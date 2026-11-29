@@ -108,3 +108,23 @@ class ProcessRecovery(unittest.TestCase):
                 self.assertEqual(guard_service(root,'mission-key',command,time.time()+10),0)
                 self.assertEqual(guard_service(root,'mission-key',[sys.executable,'-c','exit(7)'],time.time()+10),7)
             self.assertEqual(json.loads((root/'service-crashes.json').read_bytes())['failures'],1)
+
+    def test_replacement_guard_waits_for_live_worker_without_using_crash_budget(self):
+        import sys
+        from unittest.mock import patch
+        from agent_runtime.file_lock import try_owner_lock
+        from scripts.supervise_training_continuation import guard_service
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            receipt = root/'started'
+            command = [sys.executable,'-c','import sys;open(sys.argv[1],"x").close()',str(receipt)]
+            held = try_owner_lock(root/'service-worker.lock')
+            self.assertTrue(held.__enter__())
+            def original_exits(delay):
+                self.assertFalse(receipt.exists())
+                held.__exit__(None,None,None)
+            with patch('scripts.supervise_training_continuation.time.sleep',side_effect=original_exits) as wait:
+                self.assertEqual(guard_service(root,'scope',command,time.time()+10),0)
+            wait.assert_called_once()
+            self.assertTrue(receipt.exists())
+            self.assertFalse((root/'service-crashes.json').exists())
