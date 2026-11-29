@@ -83,8 +83,11 @@ def registry_view(snapshot, database):
                 if isinstance(receipt,str):
                     task['receipt_sha256'] = hashlib.sha256(receipt.encode()).hexdigest()
                     if isinstance(result_ref, dict):
-                        task['result_reference'] = {k:result_ref[k] for k in ('path','sha256','scope','verifier')
-                                                    if isinstance(result_ref.get(k), str)}
+                        reference = {k:result_ref[k] for k in ('path','sha256','scope','verifier',
+                                     'json_sha256','binding_sha256','boot_id') if isinstance(result_ref.get(k),str)}
+                        reference.update({k:result_ref[k] for k in ('producer_pid','host_pid','returncode')
+                                          if type(result_ref.get(k)) is int})
+                        task['result_reference'] = reference
                 proposals.append(task)
             if proposals:
                 result['followup_tasks'] = proposals

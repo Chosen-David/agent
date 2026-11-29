@@ -96,3 +96,13 @@ class FollowupRegistryView(unittest.TestCase):
             snapshot.update(registry_view(snapshot,path))
             unresolved, = compile_packet(snapshot,focus=[],role='primary')['followup_tasks']
             self.assertEqual((unresolved['state'],unresolved['recorded_state']),('unverified','completed'))
+
+            receipt = dict(json_sha256='a'*64,binding_sha256='b'*64,producer_pid=101,
+                           host_pid=99,boot_id='boot',returncode=0)
+            with handoff.db:
+                handoff.db.execute("UPDATE research_followup_results SET receipt=? WHERE task='current'",
+                                   (json.dumps(dict(receipt,internal_detail='private')),))
+            snapshot.update(registry_view(snapshot,path))
+            current, = [t for t in snapshot['followup_tasks'] if t['task']=='current']
+            self.assertEqual(current['result_reference'],receipt)
+            self.assertNotIn('followup_tasks',compile_packet(snapshot,focus=[],role='primary'))
