@@ -1,0 +1,5 @@
+# Independent CPU trial verification
+
+Independent read-only review by /root/review checked the native completion identities, response digests, host resource settlements, continuation rows and process timestamps. Trials 002 and 003 declined retirement and incurred 10,491 and 10,526 tokens respectively. Trial 004 recorded a permit with source PID 2033362 alive, exit 33.825 ms later, and successor PID 2036775 startup a further 673.596 ms later. Both exit codes were zero. Both thread and invocation identities differ. The ledger settled 10,575 and 10,929 tokens. The independently recomputed four-step loss difference is +0.0801037311082496. The successor rejected the unequal-horizon gain and consumed the original intent.
+
+Usable with scope for one native read-only CPU retirement and recovery of a synthetic optimization question under the explicit physical-session disposition contract. Trial 001 verifies fresh-thread consumption only. No estimate of frozen-policy reliability, unattended production service restart or long GPU mission completion follows from these runs.
