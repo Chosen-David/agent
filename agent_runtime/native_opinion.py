@@ -53,6 +53,22 @@ class NativeOpinionConsumer:
                 intent TEXT PRIMARY KEY, project TEXT NOT NULL, mission TEXT NOT NULL,
                 packet_sha256 TEXT NOT NULL, response TEXT NOT NULL, native TEXT NOT NULL)""")
 
+    def pending_endpoint(self, key):
+        """Record an ambiguous standalone invocation, including when its owner is still running."""
+        with self.admission.store.transaction() as db:
+            claim = db.execute("""SELECT released FROM agent_claims
+                WHERE identity=? AND project=? AND mission=?""",('opinion-'+key,self.project,self.mission)).fetchone()
+            if claim is None:
+                raise ValueError('missing scoped opinion claim')
+            # Only invoked on ambiguity. Keep the observation for postmortems even
+            # when the original owner subsequently supplies a valid receipt.
+            db.execute("""CREATE TABLE IF NOT EXISTS native_opinion_pending(
+                project TEXT,mission TEXT,intent TEXT,first_seen TEXT DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(project,mission,intent))""")
+            db.execute('INSERT OR IGNORE INTO native_opinion_pending(project,mission,intent) VALUES(?,?,?)',
+                       (self.project,self.mission,key))
+        return 'waiting-for-original-receipt'
+
     def _receipt(self, key):
         with self.admission.store.transaction() as db:
             return db.execute("""SELECT * FROM native_opinion_receipts

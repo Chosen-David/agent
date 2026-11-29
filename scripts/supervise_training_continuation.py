@@ -239,7 +239,7 @@ class TrainingHost:
                     cycle=self.attempt_ref['run_id'],contract=approved['acceptance'],contract_revision=revision)
         response = self.consumer.ensure_opinion_consumption(key,spec,opinion)
         if response is None:
-            raise SuccessorReconciliationError('standalone successor invocation requires reconciliation')
+            return self.consumer.pending_endpoint(key)
         if not self.consumer.verify_opinion_consumption(key,spec,opinion,response):
             raise SuccessorReconciliationError('standalone successor receipt failed verification')
         atomic_json(self.folder/'endpoint-consumption.json',dict(key=key,response=response,

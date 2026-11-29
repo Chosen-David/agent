@@ -104,6 +104,22 @@ class SourceRecovery(unittest.TestCase):
         self.assertEqual(host.spec('new'),dict(legacy,handoff=contract))
         self.assertEqual(db.execute.call_args.args[1],('project','mission','new'))
 
+    def test_standalone_pending_observation_survives_restart_without_releasing_claim(self):
+        from agent_runtime.native_opinion import NativeOpinionConsumer
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp)/'ledger')
+            admission = Admission(store)
+            with store.transaction() as db:
+                db.execute("""INSERT INTO agent_claims(identity,project,mission,cycle,binding,reserved)
+                    VALUES('opinion-key','p','m','cycle','{}',10)""")
+            for _ in range(2):
+                consumer = NativeOpinionConsumer(admission,project='p',mission='m',tree=tmp,branch='b',
+                    output=tmp,profile={},model='fixture',reservation=10,load_evidence=None)
+                self.assertEqual(consumer.pending_endpoint('key'),'waiting-for-original-receipt')
+            with store.transaction() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM native_opinion_pending').fetchone()[0],1)
+                self.assertEqual(tuple(db.execute('SELECT reserved,released,used FROM agent_claims').fetchone()),(10,0,None))
+
     def test_same_revision_configuration_drift_rejected(self):
         import hashlib
         from scripts.supervise_training_continuation import SuccessorReconciliationError
