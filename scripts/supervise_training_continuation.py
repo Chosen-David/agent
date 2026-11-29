@@ -23,7 +23,8 @@ from agent_runtime.mission_state import MissionGraph
 from agent_runtime.mission_views import compile_packet, read_view_snapshot, session_input
 from agent_runtime.native_opinion import NativeOpinionConsumer
 from agent_runtime.plan_review import sha
-from agent_runtime.research_workers import Admission,git
+from agent_runtime.research_workers import Admission,git,run_endpoint_review
+from agent_runtime.research_watchdog import ResearchWatchdog
 from agent_runtime.resource_governor import record_contract
 
 
@@ -178,6 +179,43 @@ class TrainingHost:
             # A released claim cannot produce a replacement artifact by polling.
             # Keep the original claim and let the host record the reconciliation.
             raise ReviewSealError(f'independent critic evidence unavailable: {error}') from error
+
+    def dispatch_endpoint(self):
+        """One trusted endpoint event; retries look up the original sealed execution."""
+        c = self.c
+        attempt = self.attempt()
+        if (attempt['recorded_status'],attempt['returncode']) != ('awaiting-validation',0):
+            raise TrainingEndpointError('endpoint review requires a successful registered exit')
+        path = Path(c['comparison'])
+        raw = path.read_bytes()
+        comparison = json.loads(raw)
+        if (comparison['claim'],comparison['owner']) != (self.attempt_ref['claim'],self.attempt_ref['owner']):
+            raise TrainingEndpointError('endpoint evidence belongs to a different attempt')
+        digest = hashlib.sha256(raw).hexdigest()
+        launch = c['endpoint_review']
+        revision = c.get('existing_contract_revision',1)
+        self.approved_contract(revision)
+        worker = launch['worker']
+        if worker['identity'] != c['critic_worker']:
+            raise ReviewSealError('endpoint worker differs from the bound critic')
+        def dispatch(role,incident,sample):
+            if role != 'critic':
+                raise ValueError('unexpected endpoint dispatch role')
+            target = Path(worker['output'])/'review.json'
+            request = dict(comparison=str(path),source_sha256=digest,incidence=incident,
+                           output=str(target),required_fields=['limitations','continuation_prompt'])
+            outcome = run_endpoint_review(self.admission,worker,incident=incident,comparison_sha256=digest,
+                contract_revision=revision,codex=launch['codex'],project=self.scope[0],mission=self.scope[1],
+                cycle=self.attempt_ref['run_id'],primary=launch['primary'],budget=None,tokens=launch['reservation'],
+                final_reserve=0,root=Path(worker['worktree']),basis={'input_version':digest,'artifacts':[]},
+                request={},objective=launch['objective']+'\n'+json.dumps(request))
+            if outcome:
+                raise RuntimeError('endpoint critic did not finish successfully')
+            return self.reconcile_review_dispatch(incident)
+        sample = dict(event='completion_claim',goal_state='unfinished',external_block=False,active_consumer=False,
+                      evidence_sha256=digest,mission=self.scope[1])
+        return ResearchWatchdog(self.admission.store).observe(c['watchdog_project'],sample,dispatch=dispatch,
+                                                            reconcile=self.reconcile_review_dispatch)
 
     def reconcile_review_dispatch(self, incident):
         """Watchdog lookup for a completed critic whose delivery ACK was lost."""
@@ -362,13 +400,15 @@ class TrainingHost:
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode',choices=['source','serve'])
+    parser.add_argument('mode',choices=['source','serve','dispatch_endpoint'])
     parser.add_argument('config',type=Path)
     args=parser.parse_args()
     folder=args.config.resolve().parent
     host=TrainingHost(read(args.config),folder)
     try:
-        getattr(host,args.mode)()
+        result = getattr(host,args.mode)()
+        if result is not None:
+            print(result)
     except Exception as exc:
         atomic_json(folder/(args.mode+'-error.json'),dict(error=type(exc).__name__,detail=str(exc),at=time.time()))
         raise
