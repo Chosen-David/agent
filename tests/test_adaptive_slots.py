@@ -94,3 +94,25 @@ except ValueError as exc:
             host.settle('integration', 18, outcome='accepted')
             with self.assertRaisesRegex(ValueError, 'conflicting settlement'):
                 host.settle('integration', 18, outcome='insufficient')
+
+
+class MissionAdmission(unittest.TestCase):
+    def test_legacy_uncertain_cost_and_global_limit(self):
+        from agent_runtime.resource_governor import authorize,bind_project_limit,usage
+        with tempfile.TemporaryDirectory() as directory, patch('agent_runtime.research_workers.inspect_workers',side_effect=lambda x:x):
+            db=Admission(Store(Path(directory)/'ledger'))
+            def claim(name,budget,mission=None):
+                return db.reserve(dict(identity=name),parent=None,project='science',cycle='one',tokens=25,budget=budget,final_reserve=0,mission=mission)
+            claim('old',30)
+            db.settle('old',None)
+            authorize(db.store,'science','new','goal-driven','user mission')
+            claim('review',None,'new')
+            db.settle('review',28)
+            db.settle('review',28)
+            old,new=usage(db.store,'science')
+            self.assertEqual((old['phase'],old['active_reservation'],old['uncertain_estimate']),('uncertain',0,25))
+            self.assertEqual(new['measured'],28)
+            bind_project_limit(db.store,'science',60,'explicit global cap')
+            authorize(db.store,'science','other','goal-driven','another authorized mission')
+            with self.assertRaisesRegex(ValueError,'global admission'):
+                claim('over',None,'other')

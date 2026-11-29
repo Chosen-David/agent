@@ -4,6 +4,7 @@ import json
 import shutil
 from pathlib import Path
 import subprocess
+from . import resource_governor
 
 
 def git(tree, *args):
@@ -56,6 +57,8 @@ class Admission:
             if 'process_record' not in {r['name'] for r in db.execute('PRAGMA table_info(agent_claims)')}:
                 db.execute('ALTER TABLE agent_claims ADD COLUMN process_record TEXT')
 
+            resource_governor.migrate(db)
+
     def record_process(self, identity, record):
         with self.store.transaction() as db:
             changed = db.execute('UPDATE agent_claims SET process_record=? WHERE identity=? AND released=0',
@@ -64,9 +67,11 @@ class Admission:
                 raise ValueError('worker claim no longer active')
 
     def reserve(self, worker, *, parent, project, cycle, tokens, budget, final_reserve,
-                max_agents=2, max_spawns=4, mode="adaptive", cycle_budget=None, final=False):
+                max_agents=2, max_spawns=4, mode="adaptive", cycle_budget=None, final=False, mission=None):
         """Limits come from the trusted launcher, never from the worker packet."""
-        limits = (tokens, budget, final_reserve, max_agents, max_spawns)
+        limits = (tokens, final_reserve, max_agents, max_spawns)
+        if budget is not None or mission is None:
+            limits += (budget,)
         if any(type(n) is not int or n < 0 for n in limits) or not max_agents:
             raise ValueError('invalid admission limits')
         if mode not in ('single', 'adaptive', 'manual'):
@@ -79,10 +84,13 @@ class Admission:
         binding = json.dumps(record, sort_keys=True)
         identity = record['identity']
         with self.store.transaction() as db:
+            if mission is not None:
+                # Authorization is persisted by the host, never supplied in a worker prompt.
+                resource_governor.check(db, project, mission, 0, 0)
             prior = db.execute('SELECT * FROM agent_claims WHERE identity=?', (identity,)).fetchone()
             if prior:
                 if (prior['project'], prior['cycle'], prior['parent'], prior['binding'],
-                    prior['reserved'], prior['released']) != (project, cycle, parent, binding, tokens, 0):
+                    prior['reserved'], prior['released'], prior['mission']) != (project, cycle, parent, binding, tokens, 0, mission):
                     raise ValueError('identity already used with another claim')
                 return False
             active = db.execute('SELECT * FROM agent_claims WHERE released=0').fetchall()
@@ -90,7 +98,7 @@ class Admission:
                 raise ValueError('managed host agent limit reached')
             if parent is not None:
                 if not any(r['identity'] == parent and r['parent'] is None and
-                           r['project'] == project and r['cycle'] == cycle for r in active):
+                           r['project'] == project and r['mission'] == mission and r['cycle'] == cycle for r in active):
                     raise ValueError('active primary in this cycle required')
                 count = db.execute('SELECT COUNT(*) FROM agent_claims WHERE project=? AND cycle=? AND parent IS NOT NULL',
                                    (project, cycle)).fetchone()[0]
@@ -100,10 +108,13 @@ class Admission:
                 inspect_workers([json.loads(row['binding']), record])
             committed = db.execute('SELECT COALESCE(SUM(COALESCE(used,reserved)),0) FROM agent_claims WHERE project=?',
                                    (project,)).fetchone()[0]
-            if parent is not None and committed >= budget * 0.8:
+            if budget is not None and mission is None and parent is not None and committed >= budget * 0.8:
                 raise ValueError('soft budget reached; finish active work')
             protected = 0 if final else final_reserve
-            if committed + tokens + protected > budget:
+            if mission is not None:
+                resource_governor.check(db, project, mission, tokens, protected)
+            resource_governor.enforce_project(db, project, committed, tokens + protected)
+            if budget is not None and committed + tokens + protected > budget:
                 raise ValueError('project budget or final reserve exhausted')
             if cycle_budget is not None:
                 cycle_used = db.execute(
@@ -111,8 +122,8 @@ class Admission:
                     (project, cycle)).fetchone()[0]
                 if cycle_used + tokens + protected > cycle_budget:
                     raise ValueError('cycle budget or final reserve exhausted')
-            db.execute('INSERT INTO agent_claims(identity,parent,project,cycle,binding,reserved) VALUES(?,?,?,?,?,?)',
-                       (identity, parent, project, cycle, binding, tokens))
+            db.execute('INSERT INTO agent_claims(identity,parent,project,cycle,binding,reserved,mission) VALUES(?,?,?,?,?,?,?)',
+                       (identity, parent, project, cycle, binding, tokens, mission))
             return True
 
     def settle(self, identity, used, *, outcome="released"):
@@ -129,7 +140,7 @@ class Admission:
 
 
 def run_native_worker(admission, worker, *, codex, project, cycle, primary,
-                      budget, tokens, final_reserve, root, basis, request, objective, validate_output, reconcile_failure=None):
+                      budget, tokens, final_reserve, root, basis, request, objective, validate_output, reconcile_failure=None, mission=None):
     """Run from the durable host, with an already admitted primary and trusted bindings."""
     from .handoff_basis import basis_context
 
@@ -154,7 +165,7 @@ def run_native_worker(admission, worker, *, codex, project, cycle, primary,
     if mode == 'danger-full-access' and Path(admission.store.path).resolve() != _host_store_path().resolve():
         raise ValueError('trusted native workers require shared host admission')
     if not admission.reserve(worker, parent=primary, project=project, cycle=cycle,
-                             budget=budget, tokens=tokens, final_reserve=final_reserve):
+                             budget=budget, tokens=tokens, final_reserve=final_reserve, mission=mission):
         raise ValueError('existing invocation requires reconciliation')
     event_path = output / 'codex-events.jsonl'
     identity = worker['identity']

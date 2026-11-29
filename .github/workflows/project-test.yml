@@ -23,13 +23,6 @@ jobs:
           python -B scripts/project_test.py
           --workflow-root "$GITHUB_WORKSPACE" --project agent
           --target "$GITHUB_WORKSPACE" --output "$RUNNER_TEMP/agent-project-checks"
-      - name: Check managed admissions and serial compatibility
-        run: python -m unittest tests.test_adaptive_slots tests.test_task_runtime tests.test_single_main
-      - name: Replay research completion, bounded remediation and consumer recovery
-        run: >-
-          python -B scripts/run_ci_tests.py
-          tests.test_training_supervisor tests.test_training_exit
-          tests.test_worker_settlement tests.test_research_handoff tests.test_research_watchdog -v
       - name: Run workspace lifecycle and supervisor acceptance
         run: >-
           python -B scripts/project_test.py
@@ -48,3 +41,32 @@ jobs:
             ${{ runner.temp }}/agent-project-checks
             ${{ runner.temp }}/agent-lifecycle-checks
           if-no-files-found: warn
+
+  research-control-plane:
+    name: Research control plane / ${{ matrix.layer }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - layer: unit
+            minutes: 4
+            suites: tests.test_single_main tests.test_handoff_basis
+          - layer: integration
+            minutes: 8
+            suites: tests.test_research_handoff tests.test_task_runtime tests.test_training_exit
+          - layer: recovery-and-contention
+            minutes: 12
+            suites: tests.test_adaptive_slots tests.test_worker_settlement tests.test_research_watchdog tests.test_training_supervisor
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Run layer
+        env:
+          TEST_SUITES: ${{ matrix.suites }}
+        run: python -B scripts/run_ci_tests.py $TEST_SUITES -v
