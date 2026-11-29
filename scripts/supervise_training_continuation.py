@@ -255,15 +255,29 @@ class TrainingHost:
             return self.consumer.pending_endpoint(key)
         if not self.consumer.verify_opinion_consumption(key,spec,opinion,response):
             raise SuccessorReconciliationError('standalone successor receipt failed verification')
+        self.record_followup(key,revision,response)
+        atomic_json(self.folder/'endpoint-consumption.json',dict(key=key,response=response,
+                    contract_revision=revision,attempt=self.attempt_ref))
+        return 'consumed'
+
+    def record_followup(self,key,revision,response):
         handoff = ResearchHandoff(self.c['catalog'])
         with closing(handoff.db):
             approval = self.c['contract_approval']
             handoff.record_verified_followup(key,self.scope[1],'endpoint:'+key,response,
                 contract=dict(project=self.scope[0],revision=revision,approval=approval['id'],
                               contract_sha256=approval['sha256']))
-        atomic_json(self.folder/'endpoint-consumption.json',dict(key=key,response=response,
-                    contract_revision=revision,attempt=self.attempt_ref))
-        return 'consumed'
+
+    def verify_successor_delivery(self,key,session,contract,response):
+        spec = self.spec(key)
+        revision = spec['contract_revision']
+        if session != response.get('consumer_session') or revision != contract['basis'][0]:
+            return False
+        opinion = self.evidence(spec)['critic_review']
+        if not self.consumer.verify_opinion_consumption(key,spec,opinion,response):
+            return False
+        self.record_followup(key,revision,response)
+        return True
 
     def reconcile_review_dispatch(self, incident):
         """Watchdog lookup for a completed critic whose delivery ACK was lost."""
@@ -417,9 +431,7 @@ class TrainingHost:
                         r=self.consumer.lookup_opinion_consumption(intent,self.spec(intent))
                         if r is None:
                             raise ReviewSealError('claimed successor lacks an authenticated consumption receipt')
-                        def verify(key,session,contract,response):
-                            return self.consumer.verify_opinion_consumption(key,self.spec(intent),self.evidence(self.spec(intent))['critic_review'],response)
-                        self.outbox.consume(intent,r['consumer_session'],r,verify)
+                        self.outbox.consume(intent,r['consumer_session'],r,self.verify_successor_delivery)
                         state='consumed'
                 except SuccessorReconciliationError as error:
                     self.outbox.record_incident(intent,self.c['supervisor'],reason=str(error),

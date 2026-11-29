@@ -27,6 +27,26 @@ class SourceRecovery(unittest.TestCase):
         host.consumer.ensure_opinion_consumption.assert_not_called()
         host.consumer.pending_endpoint.assert_not_called()
 
+    def test_verified_retirement_successor_enqueues_before_ack(self):
+        from unittest.mock import Mock
+        host = TrainingHost.__new__(TrainingHost)
+        host.spec = Mock(return_value={'contract_revision':2})
+        host.evidence = Mock(return_value={'critic_review':'review'})
+        host.consumer = Mock()
+        host.record_followup = Mock()
+        receipt = {'consumer_session':'s'}
+        for session,revision,verified in [('other',2,True),('s',1,True),('s',2,False)]:
+            host.consumer.verify_opinion_consumption.return_value = verified
+            self.assertFalse(host.verify_successor_delivery('key',session,{'basis':[revision,0]},receipt))
+        host.record_followup.assert_not_called()
+        host.consumer.verify_opinion_consumption.return_value = True
+        host.record_followup.side_effect = OSError('catalog unavailable')
+        with self.assertRaises(OSError):
+            host.verify_successor_delivery('key','s',{'basis':[2,0]},receipt)
+        host.record_followup.side_effect = None
+        self.assertTrue(host.verify_successor_delivery('key','s',{'basis':[2,0]},receipt))
+        host.record_followup.assert_called_with('key',2,receipt)
+
     def test_recover_original_contract_after_receipt_before_prepare(self):
         with tempfile.TemporaryDirectory() as tmp:
             host = TrainingHost.__new__(TrainingHost)
