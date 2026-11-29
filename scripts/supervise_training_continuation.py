@@ -44,6 +44,10 @@ class ReviewSealError(ValueError):
     pass
 
 
+class TrainingEndpointError(RuntimeError):
+    """The pinned training attempt cannot supply a validated successful endpoint."""
+
+
 class TrainingHost:
     def __init__(self, config, folder):
         self.c=config
@@ -62,7 +66,7 @@ class TrainingHost:
         ref=self.attempt_ref
         result=read_attempt(self.c['catalog'],ref['claim'],ref['owner'])
         if result['reference']!=ref or not result['current']:
-            raise ValueError('attempt superseded or provenance changed')
+            raise TrainingEndpointError('attempt superseded or provenance changed')
         return result
 
     def bind_source(self):
@@ -206,7 +210,7 @@ class TrainingHost:
         if attempt['recorded_status'] in ('running','claimed'):
             return False
         if attempt['recorded_status']!='awaiting-validation' or attempt['returncode']!=0:
-            raise RuntimeError('training ended without a successful endpoint')
+            raise TrainingEndpointError(f"training ended with status={attempt['recorded_status']} returncode={attempt['returncode']}")
         return self.reviewer() is not None
 
     def evidence(self,spec):
@@ -271,6 +275,13 @@ class TrainingHost:
                 self.outbox.arm(intent,self.c['supervisor'])
                 try:
                     state=self.outbox.advance(intent,self)
+                except TrainingEndpointError as error:
+                    self.outbox.record_incident(intent,self.c['supervisor'],reason=str(error),
+                        recovery='Reconcile the pinned attempt and its failure evidence before planning recovery.',
+                        evidence=self.attempt_ref['claim'])
+                    status.update(intent=intent,state='training-reconciliation-required',reason=str(error))
+                    atomic_json(self.folder/'service.json',status)
+                    return
                 except ReviewSealError as error:
                     self.outbox.record_incident(intent,self.c['supervisor'],reason=str(error),
                         recovery='Reconcile the original accepted bytes or bind a separately authenticated review.',

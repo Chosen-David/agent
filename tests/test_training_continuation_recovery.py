@@ -84,6 +84,27 @@ class SourceRecovery(unittest.TestCase):
                     with self.assertRaisesRegex(ReviewSealError, 'contract revision'):
                         host.reviewer()
 
+    def test_failed_training_persists_status_without_dispatch_or_critic(self):
+        import time
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            host = TrainingHost.__new__(TrainingHost)
+            host.folder = Path(tmp)
+            host.c = dict(deadline_epoch=time.time()+10, supervisor='host')
+            host.attempt_ref = dict(claim='original-training')
+            host.attempt = Mock(return_value=dict(recorded_status='failed', returncode=137))
+            host.reviewer = Mock()
+            host.registered_intent = Mock(return_value='intent')
+            host.outbox = Mock()
+            host.outbox.advance.side_effect = lambda *_: host.wake_ready({})
+            host.serve()
+            status = json.loads((host.folder/'service.json').read_text())
+            self.assertEqual(status['state'], 'training-reconciliation-required')
+            self.assertIn('returncode=137', status['reason'])
+            self.assertEqual(host.outbox.record_incident.call_args.kwargs['evidence'], 'original-training')
+            host.reviewer.assert_not_called()
+            host.outbox.consume.assert_not_called()
+
     def test_missing_or_invalid_review_records_incident_and_preserves_intent(self):
         import time
         from unittest.mock import Mock
