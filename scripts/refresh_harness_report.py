@@ -92,6 +92,8 @@ def v4_timer_trials(trials):
     fraction = 1-median(u['inputTokens'] for u,_ in samples['index'])/median(u['inputTokens'] for u,_ in samples['full'])
     return ('<details><summary>V4 性能决策恢复 · 证据索引对照</summary>'
             f'<p>修订 34，同一模型、问题与证据。证据索引的输入中位数减少 {fraction:.1%}。'
+            f'三次试验的合计输入分别为 {sum(u["inputTokens"] for u,_ in samples["full"]):,}（完整）与 '
+            f'{sum(u["inputTokens"] for u,_ in samples["index"]):,}（索引）。'
             '评分检查两项优化器计时占比、八卡约束、当前准入、假设扣时及 Mission 验收结论。'
             '适用范围为这一道冻结题。</p><table><thead><tr><th>上下文</th><th>输入中位数</th>'
             '<th>其中缓存输入</th><th>输出中位数</th><th>通过</th></tr></thead><tbody>'
