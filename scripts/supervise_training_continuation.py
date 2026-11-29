@@ -136,7 +136,7 @@ class TrainingHost:
                 if answer['action'].strip().lower()!='retire':
                     atomic_json(self.folder/'source.json', source_record)
                     raise RuntimeError('source declined physical retirement')
-                contract=dict(basis=list(packet['basis']),task='wait for reviewed endpoint',
+                contract=dict(successor_context_version=1,basis=list(packet['basis']),task='wait for reviewed endpoint',
                     worktree=str(ROOT),commit=git(ROOT,'rev-parse','HEAD'),nodes=[node],completed=['adopted live producer identity'],
                     external_jobs=[self.attempt_ref['claim']],evidence=[self.attempt_ref['request_sha256']],
                     unresolved=['formal outcome and independent limitations'],next_task=answer['next_task'],
@@ -221,15 +221,29 @@ class TrainingHost:
             raise ValueError('critic evidence unavailable')
         return dict(reviewed,mission_contract=self.c['contract'],attempt=self.attempt_ref)
 
-    def spec(self):
-        return dict(opinion_mission=self.scope[1],task='continue independently reviewed training',
+    def spec(self, intent):
+        with self.admission.store.transaction() as db:
+            row = db.execute("""SELECT contract FROM mission_continuations
+                WHERE project=? AND mission=? AND intent=?""", (*self.scope,intent)).fetchone()
+        if row is None:
+            raise ValueError('missing bound continuation')
+        contract = json.loads(row['contract'])
+        spec = dict(opinion_mission=self.scope[1],task='continue independently reviewed training',
                     cycle=self.c['cycle'],contract=self.c['contract']['acceptance'],
                     contract_revision=self.c.get('existing_contract_revision', 1))
+        # Existing intent receipts commit to the original packet digest.
+        version = contract.get('successor_context_version')
+        if version is not None:
+            if type(version) is not int or version != 1:
+                raise ValueError('unsupported successor context version')
+            spec['handoff'] = {key:contract[key] for key in
+                ('basis','nodes','completed','unresolved','next_task','evidence','worktree','commit','external_jobs')}
+        return spec
 
     def ensure_session(self,intent,project,mission,source,contract):
         if (project,mission)!=self.scope or not self.wake_ready(contract):
             raise RuntimeError('endpoint no longer ready')
-        spec=self.spec()
+        spec=self.spec(intent)
         if spec['contract_revision'] != contract['basis'][0]:
             raise ValueError('supervisor configuration differs from the continuation contract revision')
         response=self.consumer.ensure_opinion_consumption(intent,spec,self.evidence(spec)['critic_review'])
@@ -238,7 +252,7 @@ class TrainingHost:
         return response['consumer_session']
 
     def lookup_session(self, intent):
-        response = self.consumer.lookup_opinion_consumption(intent, self.spec())
+        response = self.consumer.lookup_opinion_consumption(intent, self.spec(intent))
         return response['consumer_session'] if response is not None else None
 
     def registered_intent(self):
@@ -281,11 +295,11 @@ class TrainingHost:
                 try:
                     state=self.outbox.advance(intent,self)
                     if state=='claimed':
-                        r=self.consumer.lookup_opinion_consumption(intent,self.spec())
+                        r=self.consumer.lookup_opinion_consumption(intent,self.spec(intent))
                         if r is None:
                             raise ReviewSealError('claimed successor lacks an authenticated consumption receipt')
                         def verify(key,session,contract,response):
-                            return self.consumer.verify_opinion_consumption(key,self.spec(),self.evidence(self.spec())['critic_review'],response)
+                            return self.consumer.verify_opinion_consumption(key,self.spec(intent),self.evidence(self.spec(intent))['critic_review'],response)
                         self.outbox.consume(intent,r['consumer_session'],r,verify)
                         state='consumed'
                 except TrainingEndpointError as error:
@@ -304,7 +318,7 @@ class TrainingHost:
                     return
                 status.update(intent=intent,state=state)
                 if state=='consumed':
-                    response=self.consumer.lookup_opinion_consumption(intent,self.spec())
+                    response=self.consumer.lookup_opinion_consumption(intent,self.spec(intent))
                     atomic_json(self.folder/'successor.json',dict(response=response,
                         native=json.loads(self.consumer._receipt(intent)['native']),attempt=self.attempt(),
                         reviewed=self.reviewer(),time_ns=time.monotonic_ns()))

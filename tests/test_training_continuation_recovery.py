@@ -84,6 +84,25 @@ class SourceRecovery(unittest.TestCase):
                     with self.assertRaisesRegex(ReviewSealError, 'contract revision'):
                         host.reviewer()
 
+    def test_new_successor_packet_preserves_unresolved_work_and_legacy_digest(self):
+        from unittest.mock import Mock
+        host = TrainingHost.__new__(TrainingHost)
+        host.scope = ('project','mission')
+        host.c = dict(cycle='c',contract=dict(acceptance='target'))
+        host.admission = Mock()
+        from contextlib import nullcontext
+        db = Mock()
+        host.admission.store.transaction.side_effect = lambda: nullcontext(db)
+        contract = dict(basis=[1,3],nodes=['n'],completed=['trained'],unresolved=['counterexample'],
+                        next_task='check endpoint',evidence=['raw'],worktree='/tree',commit='sha',
+                        external_jobs=['training'])
+        db.execute.return_value.fetchone.return_value = dict(contract=json.dumps(contract))
+        legacy = host.spec('old')
+        self.assertNotIn('handoff',legacy)
+        db.execute.return_value.fetchone.return_value = dict(contract=json.dumps(dict(contract,successor_context_version=1)))
+        self.assertEqual(host.spec('new'),dict(legacy,handoff=contract))
+        self.assertEqual(db.execute.call_args.args[1],('project','mission','new'))
+
     def test_restarted_claimed_successor_requires_existing_receipt(self):
         import time
         from unittest.mock import Mock
