@@ -63,6 +63,13 @@ class EndpointDelivery(unittest.TestCase):
             host.c = dict(critic_worker='critic',comparison=str(comparison),watchdog_project=str(root.resolve()))
             host.attempt_ref = dict(run_id='training',claim='job',owner='owner')
             self.assertIsNone(host.reviewer())
+            # An unrelated stale revision must not consume a watchdog incident.
+            from agent_runtime.mission_outcomes import dispatch_gate
+            stale_sample = dict(sample,evidence_sha256='0'*64)
+            self.assertEqual(restarted.observe(root,stale_sample,dispatch=lambda *_:self.fail('stale launch'),
+                admission_gate=lambda db:dispatch_gate(db,scope,bound_revision=2)), 'stale-contract')
+            with admission.store.transaction() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM research_dispatch').fetchone()[0],1)
             with self.assertRaisesRegex(ValueError,'different watchdog incident'):
                 host.reconcile_review_dispatch('unrelated')
             def duplicate(*args):

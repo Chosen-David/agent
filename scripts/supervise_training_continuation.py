@@ -18,7 +18,7 @@ from agent_runtime.codex_host import AppServer,load_profile
 from agent_runtime.documents import atomic_json
 from agent_runtime.mission_continuation import Continuations
 from agent_runtime.mission_experiments import bind_experiment,read_attempt
-from agent_runtime.mission_outcomes import start_fence
+from agent_runtime.mission_outcomes import dispatch_gate, start_fence
 from agent_runtime.mission_state import MissionGraph
 from agent_runtime.mission_views import compile_packet, read_view_snapshot, session_input
 from agent_runtime.native_opinion import NativeOpinionConsumer
@@ -219,7 +219,8 @@ class TrainingHost:
         sample = dict(event='completion_claim',goal_state='unfinished',external_block=False,active_consumer=False,
                       evidence_sha256=digest,mission=self.scope[1])
         return ResearchWatchdog(self.admission.store).observe(c['watchdog_project'],sample,dispatch=dispatch,
-                                                            reconcile=self.reconcile_review_dispatch)
+                                                            reconcile=self.reconcile_review_dispatch,
+                    admission_gate=lambda db:dispatch_gate(db,self.scope,bound_revision=revision))
 
     def reconcile_review_dispatch(self, incident):
         """Watchdog lookup for a completed critic whose delivery ACK was lost."""

@@ -25,7 +25,7 @@ class ResearchWatchdog:
                 project TEXT, incident TEXT, category TEXT, role TEXT, at REAL, receipt TEXT,
                 PRIMARY KEY(project,incident))''')
 
-    def observe(self, project, sample, *, dispatch, reconcile=None):
+    def observe(self, project, sample, *, dispatch, reconcile=None, admission_gate=None):
         """Dispatch must enforce native admission, persist identity and support lookup by key."""
         project = str(Path(project).resolve(strict=True))
         mission = sample.get('mission')
@@ -64,6 +64,10 @@ class ResearchWatchdog:
             if prior and prior[0]:
                 return 'dispatched'
             if not prior:
+                if admission_gate is not None:
+                    blocked = admission_gate(db)
+                    if blocked:
+                        return blocked
                 if role == 'critic':
                     count,last = db.execute("""SELECT count(*),max(at) FROM research_dispatch
                         WHERE project=? AND role='critic' AND at>?""",(project,now-86400)).fetchone()
