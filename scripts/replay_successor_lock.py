@@ -40,11 +40,36 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline', default='5384b5dc')
     parser.add_argument('--candidate', default='HEAD')
+    parser.add_argument('--register', nargs=3, metavar=('LEDGER','PROJECT','ARTIFACT_DIR'),
+                        help='archive this replay by digest and register a reproduced baseline')
     args = parser.parse_args()
     test = git('show', '863e679e:tests/test_mission_continuation.py')
     before = replay(args.baseline, test)
     after = replay(args.candidate, test)
-    print(json.dumps(dict(signature='successor-receipt-nested-sqlite-writer', test=TEST,
+    report = json.dumps(dict(signature='successor-receipt-nested-sqlite-writer', test=TEST,
                           fixture_sha256=hashlib.sha256(test).hexdigest(),
-                          baseline=before, candidate=after), indent=2))
+                          baseline=before, candidate=after), indent=2)
+    print(report)
+    if args.register:
+        from tempfile import NamedTemporaryFile
+        import os
+        sys.path.insert(0, str(ROOT))
+        from agent_runtime.core import Store
+        from agent_runtime.regression_intake import ingest
+        ledger, project, directory = args.register
+        folder = Path(directory)
+        folder.mkdir(parents=True, exist_ok=True)
+        body = (report+'\n').encode()
+        dest = folder/(hashlib.sha256(body).hexdigest()+'.json')
+        with NamedTemporaryFile(dir=folder) as tmp:
+            tmp.write(body)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            try:
+                os.link(tmp.name, dest)
+            except FileExistsError:
+                if dest.read_bytes() != body:
+                    raise ValueError('archive digest mismatch')
+        if before['reproduced']:
+            print(json.dumps(ingest(Store(ledger),project,dest)), file=sys.stderr)
     sys.exit(0 if before['reproduced'] and after['returncode'] == 0 else 1)
