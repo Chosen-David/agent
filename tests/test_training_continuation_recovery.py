@@ -320,6 +320,26 @@ class SourceRecovery(unittest.TestCase):
                     with self.assertRaisesRegex(ReviewSealError, 'specified commit'):
                         host.reviewer()
 
+    def test_successor_graph_changes_keep_original_wake_boundary_after_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp)/'ledger')
+            host = TrainingHost.__new__(TrainingHost)
+            host.scope = ('project','mission')
+            host.admission = Admission(store)
+            def append(revision):
+                with store.transaction() as db:
+                    db.execute("INSERT INTO mission_graph_events VALUES (?,?,?,?,?,?,?)",
+                               (*host.scope,revision,1,str(revision),'question',
+                                json.dumps(dict(summary='pending question',links={}))))
+            append(1)
+            append(2)
+            changes = host.successor_graph_changes('first',[1,1])
+            self.assertEqual([n['revision'] for n in changes['nodes']], [2])
+            append(3)
+            host.admission = Admission(Store(Path(tmp)/'ledger'))
+            self.assertEqual(host.successor_graph_changes('first',[1,1]), changes)
+            self.assertEqual(host.successor_graph_changes('second',[1,1])['through'], 3)
+
     def test_new_successor_packet_preserves_unresolved_work_and_legacy_digest(self):
         from unittest.mock import Mock
         host = TrainingHost.__new__(TrainingHost)
