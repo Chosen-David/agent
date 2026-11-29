@@ -1,0 +1,219 @@
+"""Trusted host entry point for a read-only primary spanning an existing training attempt.
+
+Configuration is installed by the operator. The existing experiment owner and
+critic keep their claims. No new training or critic invocation is issued here.
+"""
+import argparse
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from agent_runtime.codex_host import AppServer,load_profile
+from agent_runtime.documents import atomic_json
+from agent_runtime.mission_continuation import Continuations
+from agent_runtime.mission_experiments import bind_experiment,read_attempt
+from agent_runtime.mission_outcomes import start_fence
+from agent_runtime.mission_state import MissionGraph
+from agent_runtime.native_opinion import NativeOpinionConsumer
+from agent_runtime.plan_review import sha
+from agent_runtime.research_workers import Admission,git
+from agent_runtime.resource_governor import record_contract
+
+
+def read(path):
+    return json.loads(Path(path).read_text())
+
+
+def process_identity(pid):
+    stat=Path(f'/proc/{pid}/stat')
+    try:
+        ticks=stat.read_text().rsplit(')',1)[1].split()[19]
+    except (FileNotFoundError,ProcessLookupError):
+        return None
+    return dict(pid=pid,start_ticks=ticks,boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+
+
+class TrainingHost:
+    def __init__(self, config, folder):
+        self.c=config
+        self.folder=folder
+        self.admission=Admission()
+        self.scope=config['project'],config['mission']
+        self.graph=MissionGraph(self.admission.store,*self.scope)
+        self.outbox=Continuations(self.admission.store,*self.scope)
+        self.profile=load_profile(Path(config['profile']))
+        self.attempt_ref=config['attempt']
+        self.consumer=NativeOpinionConsumer(self.admission,project=self.scope[0],mission=self.scope[1],
+            tree=ROOT,branch=git(ROOT,'symbolic-ref','--short','HEAD'),output=folder,profile=self.profile,
+            model=config['model'],reservation=config['reservation'],load_evidence=self.evidence)
+
+    def attempt(self):
+        ref=self.attempt_ref
+        result=read_attempt(self.c['catalog'],ref['claim'],ref['owner'])
+        if result['reference']!=ref or not result['current']:
+            raise ValueError('attempt superseded or provenance changed')
+        return result
+
+    def source(self):
+        c=self.c
+        if self.attempt()['recorded_status']!='running':
+            raise RuntimeError('cannot bootstrap long-wait trial without a running producer')
+        # This contract was frozen by the deploying host to the approved user
+        # scope. Model outputs cannot select the receipt, DB or resource policy.
+        spec=c['contract']
+        approved=c['contract_approval']
+        record_contract(self.admission.store,*self.scope,spec,expected_revision=0,approval=approved['id'],
+                        verify_approval=lambda p,m,v,d,a: (p,m,v,d,a)==(*self.scope,0,approved['sha256'],approved['id']))
+        node=self.attempt_ref['run_id']
+        self.graph.append('endpoint-question','question',spec['original_goal'],links={},basis=(1,0))
+        bind_experiment(self.graph,c['catalog'],node=node,summary='Existing registered training',
+                        tests=['endpoint-question'],basis=(1,1),claim=self.attempt_ref['claim'],owner=self.attempt_ref['owner'])
+        worker=dict(identity=c['source_worker'],task='handoff active training',branch=git(ROOT,'symbolic-ref','--short','HEAD'),
+                    worktree=str(ROOT),output=str(self.folder))
+        if not self.admission.reserve(worker,parent=None,project=self.scope[0],mission=self.scope[1],
+                                      cycle=c['cycle'],tokens=c['reservation'],budget=None,final_reserve=0):
+            raise RuntimeError('source already claimed; reconcile original turn')
+        schema=dict(type='object',properties={k:{'type':'string'} for k in ('action','next_task','reason')},
+                    required=['action','next_task','reason'],additionalProperties=False)
+        known_usage=None
+        sent=False
+        try:
+            with closing(AppServer(self.profile['command'],ROOT,self.profile['timeout_seconds'])) as server:
+                prompt=('You are the logical primary at a running training handoff. All immediate work on this '
+                        'specific endpoint is complete. The existing external owner will continue training and '
+                        'the independent critic will evaluate the terminal result. Choose action retire or continue '
+                        'for this physical session only. Both choices preserve the mission. Describe the next '
+                        'CPU-only task after receipt. Do not request a duplicate launch.\n'+json.dumps(self.graph.snapshot()))
+                sent=True
+                identity,answer,receipt=server.run(c['model'],prompt,schema,ROOT,
+                    start_fence=start_fence(self.admission.store,*self.scope,bound_revision=1))
+                known_usage=receipt['usage']['total']['totalTokens']
+                source=identity['context_id']
+                atomic_json(self.folder/'source.json',dict(native=receipt,answer=answer,process=process_identity(server.process.pid)))
+                if answer['action'].strip().lower()!='retire':
+                    raise RuntimeError('source declined physical retirement')
+                contract=dict(basis=list(self.graph.snapshot()['basis']),task='wait for reviewed endpoint',
+                    worktree=str(ROOT),commit=git(ROOT,'rev-parse','HEAD'),nodes=[node],completed=['adopted live producer identity'],
+                    external_jobs=[self.attempt_ref['claim']],evidence=[self.attempt_ref['request_sha256']],
+                    unresolved=['formal outcome and independent limitations'],next_task=answer['next_task'],
+                    wake_condition='original job exited successfully and original critic receipt verified',target_role='primary')
+                intent=self.outbox.prepare(source,contract)
+                atomic_json(self.folder/'intent.json',dict(intent=intent,source=source))
+                for _ in range(60):
+                    permit=self.outbox.retirement_receipt(source,intent)
+                    if permit:
+                        break
+                    time.sleep(1)
+                else:
+                    raise RuntimeError('no supervisor retirement acknowledgment')
+                atomic_json(self.folder/'retirement.json',dict(permit=permit,alive=server.process.poll() is None,
+                                                             boot=process_identity(os.getpid())['boot'],time_ns=time.monotonic_ns()))
+            atomic_json(self.folder/'source-exit.json',dict(returncode=server.process.returncode,time_ns=time.monotonic_ns()))
+            self.admission.settle(worker['identity'],known_usage,outcome='accepted')
+        except Exception:
+            if known_usage is not None or not sent:
+                self.admission.settle(worker['identity'],known_usage or 0,outcome='insufficient' if sent else 'not_started')
+            raise
+
+    def source_stopped(self,source):
+        r=read(self.folder/'source.json')
+        return (r['native']['identity']['context_id']==source and r['process'] is not None
+                and process_identity(r['process']['pid'])!=r['process'])
+
+    def reviewer(self):
+        with self.admission.store.transaction() as db:
+            row=db.execute('SELECT * FROM agent_claims WHERE identity=?',(self.c['critic_worker'],)).fetchone()
+            if row is None or not row['released']:
+                return None
+            if (row['project'],row['mission'],row['cycle'],row['outcome'])!=(*self.scope,self.attempt_ref['run_id'],'accepted'):
+                raise ValueError('independent critic binding or terminal outcome changed')
+            target=Path(json.loads(row['binding'])['output'])/'review.json'
+            review=read(target)
+            data=Path(self.c['comparison']).read_bytes()
+            if review['source_sha256']!=hashlib.sha256(data).hexdigest():
+                raise ValueError('critic reviewed a different comparison')
+            record=db.execute('SELECT role,receipt FROM research_dispatch WHERE project=? AND incident=?',
+                              (self.c['watchdog_project'],review['incidence'])).fetchone()
+            if record is None or not record['receipt']:
+                return None
+            delivery=json.loads(record['receipt'])
+            if record['role']!='critic' or delivery['execution_id']!=row['identity'] or Path(delivery['artifact'])!=target:
+                raise ValueError('incorrect critic execution receipt')
+        comparison=json.loads(data)
+        if (comparison['claim'],comparison['owner'])!=(self.attempt_ref['claim'],self.attempt_ref['owner']):
+            raise ValueError('comparison does not belong to this attempt')
+        return dict(critic_review=review,endpoint_comparison=comparison)
+
+    def wake_ready(self,contract):
+        attempt=self.attempt()
+        if attempt['recorded_status'] in ('running','claimed'):
+            return False
+        if attempt['recorded_status']!='awaiting-validation' or attempt['returncode']!=0:
+            raise RuntimeError('training ended without a successful endpoint')
+        return self.reviewer() is not None
+
+    def evidence(self,spec):
+        reviewed=self.reviewer()
+        if reviewed is None:
+            raise ValueError('critic evidence unavailable')
+        return dict(reviewed,mission_contract=self.c['contract'],attempt=self.attempt_ref)
+
+    def spec(self):
+        return dict(opinion_mission=self.scope[1],task='continue independently reviewed training',
+                    cycle=self.c['cycle'],contract=self.c['contract']['acceptance'])
+
+    def ensure_session(self,intent,project,mission,source,contract):
+        if (project,mission)!=self.scope or not self.wake_ready(contract):
+            raise RuntimeError('endpoint no longer ready')
+        spec=self.spec()
+        response=self.consumer.ensure_opinion_consumption(intent,spec,self.evidence(spec)['critic_review'])
+        if response is None:
+            raise RuntimeError('original successor invocation requires reconciliation')
+        return response['consumer_session']
+
+    def serve(self):
+        deadline=self.c['deadline_epoch']
+        while time.time()<deadline:
+            status=dict(service=process_identity(os.getpid()),at=time.time(),state='waiting-for-source')
+            if (self.folder/'intent.json').exists():
+                intent=read(self.folder/'intent.json')['intent']
+                self.outbox.arm(intent,self.c['supervisor'])
+                state=self.outbox.advance(intent,self)
+                status.update(intent=intent,state=state)
+                if state=='claimed':
+                    r=self.consumer.lookup_opinion_consumption(intent,self.spec())
+                    def verify(key,session,contract,response):
+                        return self.consumer.verify_opinion_consumption(key,self.spec(),self.evidence(self.spec())['critic_review'],response)
+                    self.outbox.consume(intent,r['consumer_session'],r,verify)
+                    state='consumed'
+                    status['state']=state
+                if state=='consumed':
+                    response=self.consumer.lookup_opinion_consumption(intent,self.spec())
+                    atomic_json(self.folder/'successor.json',dict(response=response,
+                        native=json.loads(self.consumer._receipt(intent)['native']),attempt=self.attempt(),
+                        reviewed=self.reviewer(),time_ns=time.monotonic_ns()))
+                    atomic_json(self.folder/'service.json',status)
+                    return
+            atomic_json(self.folder/'service.json',status)
+            time.sleep(1 if status['state']=='waiting-for-source' else self.c['poll_seconds'])
+        raise TimeoutError('host observation window expired; reconcile retained intent')
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('mode',choices=['source','serve'])
+    parser.add_argument('config',type=Path)
+    args=parser.parse_args()
+    folder=args.config.resolve().parent
+    host=TrainingHost(read(args.config),folder)
+    try:
+        getattr(host,args.mode)()
+    except Exception as exc:
+        atomic_json(folder/(args.mode+'-error.json'),dict(error=type(exc).__name__,detail=str(exc),at=time.time()))
+        raise
