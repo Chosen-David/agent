@@ -108,10 +108,11 @@ def expected_files(inventory=None):
     policy = validate_policy(load_json(REPO / 'config/role_model_policy.json'))
     report = routing_report(policy, inventory)
     orchestrator = (REPO / 'prompts/orchestrator.md').read_text(encoding='utf-8')
-    files = {'.claude/agent-workflows/orchestrator.md': orchestrator.replace(
-        '../workflows/research_harness.md', 'research_harness.md')}
-    files['.claude/agent-workflows/research_harness.md'] = (REPO / 'workflows/research_harness.md').read_text(encoding='utf-8')
-    files['.claude/agent-workflows/single_main_workflow.md'] = (REPO / 'workflows/single_main_workflow.md').read_text(encoding='utf-8')
+    files = {}
+    for name in ('research_harness.md', 'single_main_workflow.md', 'collaborative_implementation_workflow.md'):
+        orchestrator = orchestrator.replace('../workflows/' + name, name)
+        files['.claude/agent-workflows/' + name] = (REPO / 'workflows' / name).read_text(encoding='utf-8')
+    files['.claude/agent-workflows/orchestrator.md'] = orchestrator
     for name, value in (('model-policy', policy), ('model-routing', report)):
         files['.claude/agent-workflows/' + name + '.json'] = json.dumps(value, ensure_ascii=False, indent=2) + '\n'
     links = {}
