@@ -133,7 +133,12 @@ class SourceRecovery(unittest.TestCase):
                               "    Path(__file__).with_name(key).touch(exist_ok=False)\n"
                               "    return {'value':sum([1,2])}\n"
                               "def verify_followup(key,p,b,r): return r['value']==3\n")
-            host.followup_adapter = load_followup_adapter(plugin)
+            import hashlib
+            digest = hashlib.sha256(plugin.read_bytes()).hexdigest()
+            host.followup_adapter = load_followup_adapter(plugin,digest)
+            plugin.write_text("raise AssertionError('changed adapter must never run')")
+            with self.assertRaisesRegex(ValueError,'changed since selection'):
+                load_followup_adapter(plugin,digest)
             host.advance_verified_task('first',1)
             host.advance_verified_task('first',1)
             self.assertEqual(json.loads((host.folder/'followup-status.json').read_bytes())['state'],'completed')

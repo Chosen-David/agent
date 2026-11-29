@@ -8,7 +8,6 @@ from contextlib import closing
 import hashlib
 import json
 import os
-import runpy
 import signal
 import subprocess
 from pathlib import Path
@@ -60,9 +59,14 @@ class TrainingEndpointError(RuntimeError):
     """The pinned training attempt cannot supply a validated successful endpoint."""
 
 
-def load_followup_adapter(path):
+def load_followup_adapter(path, expected_sha256=None):
     """The operator selects this executable file, outside model-provided configuration."""
-    namespace = runpy.run_path(str(path.resolve(strict=True)))
+    path = path.resolve(strict=True)
+    source = path.read_bytes()
+    if expected_sha256 is not None and hashlib.sha256(source).hexdigest() != expected_sha256:
+        raise ValueError('follow-up adapter changed since selection')
+    namespace = dict(__file__=str(path), __name__='<run_path>', __package__='')
+    exec(compile(source,str(path),'exec'),namespace)
     names = ('authorize_followup','ensure_followup','verify_followup')
     if not all(callable(namespace.get(name)) for name in names):
         raise ValueError('follow-up adapter requires authorize, ensure and verify callbacks')
@@ -604,9 +608,12 @@ if __name__=='__main__':
     parser.add_argument('mode',choices=['source','serve','dispatch_endpoint','consume_endpoint','reconcile_endpoint','reconcile_retired_followup'])
     parser.add_argument('config',type=Path)
     parser.add_argument('--followup-adapter',type=Path,help='trusted executor; ensure_followup must be a short idempotent local submission and return None while pending')
+    parser.add_argument('--followup-adapter-sha256',help='pin the approved executor bytes across retries')
     parser.add_argument('--guard',action='store_true',help='supervise serve with bounded process-crash recovery')
     parser.add_argument('--service-state-dir',type=Path,help='existing host runtime directory for worker locks and crash receipts')
     args=parser.parse_args()
+    if args.followup_adapter_sha256 and not args.followup_adapter:
+        parser.error('--followup-adapter-sha256 requires --followup-adapter')
     folder=args.config.resolve().parent
     state_dir=args.service_state_dir.resolve(strict=True) if args.service_state_dir else folder
     config=read(args.config)
@@ -617,13 +624,15 @@ if __name__=='__main__':
         if args.service_state_dir:
             command.extend(['--service-state-dir',str(state_dir)])
         if args.followup_adapter:
-            command.extend(['--followup-adapter',str(args.followup_adapter.resolve(strict=True))])
+            adapter = args.followup_adapter.resolve(strict=True)
+            digest = args.followup_adapter_sha256 or hashlib.sha256(adapter.read_bytes()).hexdigest()
+            command.extend(['--followup-adapter',str(adapter),'--followup-adapter-sha256',digest])
         identity=sha([config['project'],config['mission'],config['supervisor'],config['attempt'],command])
         code=guard_service(state_dir,identity,command,config['deadline_epoch'])
         sys.exit(code if code>=0 else 128-code)
     host=TrainingHost(config,folder)
     if args.followup_adapter:
-        host.followup_adapter = load_followup_adapter(args.followup_adapter)
+        host.followup_adapter = load_followup_adapter(args.followup_adapter,args.followup_adapter_sha256)
     try:
         if args.mode=='serve':
             with try_owner_lock(state_dir/'service-worker.lock') as owner:
