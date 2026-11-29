@@ -88,7 +88,8 @@ Continuations(Store(sys.argv[1]),'project','mission').advance(sys.argv[2], Host(
                 def lookup_consumption(self, key, session):
                     return self.receipt
                 def verify_consumption(self, key, session, contract, receipt):
-                    return receipt == {'packet_for': key}
+                    with store.transaction() as db:
+                        return db.execute('SELECT 1').fetchone()[0] == 1 and receipt == {'packet_for': key}
             host = Host()
             self.assertIsNone(c.retirement_receipt('old', key))
             self.assertEqual(c.poll('service', host)[key], 'awaiting-supervisor')

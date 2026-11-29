@@ -176,7 +176,17 @@ class Continuations:
                 if row['receipt'] != packed:
                     raise ValueError('consumption receipt changed')
                 return
-            if verify(intent, session, json.loads(row['contract']), receipt) is not True:
-                raise PermissionError('unverified successor receipt')
+            contract = row['contract']
+        # Native receipt verification can itself consult the shared admission ledger.
+        if verify(intent, session, json.loads(contract), json.loads(packed)) is not True:
+            raise PermissionError('unverified successor receipt')
+        with self.store.transaction() as db:
+            row = self._row(db, intent)
+            if row['session'] != session or row['contract'] != contract:
+                raise ValueError('successor binding changed during verification')
+            if row['state'] == 'consumed' and row['receipt'] == packed:
+                return
+            if row['state'] != 'claimed':
+                raise ValueError('conflicting consumption receipt or state')
             db.execute("UPDATE mission_continuations SET receipt=?,state='consumed' WHERE intent=?",
                        (packed, intent))
