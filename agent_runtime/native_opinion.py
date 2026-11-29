@@ -52,6 +52,9 @@ class NativeOpinionConsumer:
         return dict(contract=spec,opinion=opinion,evidence=evidence)
 
     def consume_opinion(self, key, spec, opinion):
+        revision = spec.get('contract_revision')
+        if 'contract_revision' in spec and (type(revision) is not int or revision < 1):
+            raise ValueError('invalid opinion contract revision')
         packet = self._packet(spec, opinion)
         worker = dict(identity='opinion-'+key,task='consume critic '+spec['task'],branch=self.branch,
                       worktree=str(self.tree),output=str(self.output))
@@ -68,7 +71,7 @@ class NativeOpinionConsumer:
                 properties = dict(SCHEMA['properties'], evidence={
                     'type':'array','items':{'type':'string','enum':sorted(packet['evidence'])}})
                 identity, response, native = server.run(self.model,prompt,dict(SCHEMA,properties=properties),self.tree,
-                    start_fence=start_fence(self.admission.store,self.project,self.mission))
+                    start_fence=start_fence(self.admission.store,self.project,self.mission,bound_revision=revision))
         except Exception as error:
             if not started or isinstance(error,MissionStartDenied):
                 self.admission.settle(worker['identity'],0,outcome='not_started')

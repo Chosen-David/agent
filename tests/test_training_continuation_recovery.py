@@ -51,3 +51,32 @@ class SourceRecovery(unittest.TestCase):
             status = json.loads((host.folder/'service.json').read_text())
             self.assertEqual(status['state'], 'source-reconciliation-required')
             self.assertEqual(status['error'], error)
+
+    def test_revision_change_after_admission_blocks_native_successor_start(self):
+        from unittest.mock import Mock
+        from agent_runtime.native_opinion import NativeOpinionConsumer
+        from agent_runtime.mission_outcomes import MissionStartDenied
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp)/'ledger')
+            Admission(store)
+            authorize(store, 'p', 'm', 'goal-driven', 'ticket')
+            contract = dict.fromkeys(CONTRACT_FIELDS, 'ticket')
+            def approve(body, version):
+                record_contract(store, 'p', 'm', body, expected_revision=version,
+                                approval='approval-'+str(version), verify_approval=lambda *args: True)
+            approve(contract, 0)
+            admission = Mock(store=store)
+            consumer = NativeOpinionConsumer(admission, project='p', mission='m', tree=tmp, branch='b',
+                output=tmp, profile=dict(command=['fixture'],timeout_seconds=1), model='fixture',
+                reservation=10,load_evidence=lambda spec: {'id':'evidence'})
+            server = Mock()
+            def run(*args, start_fence):
+                approve(dict(contract, scope='amended'), 1)
+                with start_fence:
+                    self.fail('stale request reached native send')
+            server.run.side_effect = run
+            with patch('agent_runtime.native_opinion.AppServer', return_value=server):
+                with self.assertRaisesRegex(MissionStartDenied, 'stale-contract'):
+                    consumer.consume_opinion('key', dict(task='t', cycle='c', opinion_mission='m',
+                                                         contract_revision=1), {})
+            admission.settle.assert_called_once_with('opinion-key', 0, outcome='not_started')

@@ -199,16 +199,23 @@ class TrainingHost:
 
     def spec(self):
         return dict(opinion_mission=self.scope[1],task='continue independently reviewed training',
-                    cycle=self.c['cycle'],contract=self.c['contract']['acceptance'])
+                    cycle=self.c['cycle'],contract=self.c['contract']['acceptance'],
+                    contract_revision=self.c.get('existing_contract_revision', 1))
 
     def ensure_session(self,intent,project,mission,source,contract):
         if (project,mission)!=self.scope or not self.wake_ready(contract):
             raise RuntimeError('endpoint no longer ready')
         spec=self.spec()
+        if spec['contract_revision'] != contract['basis'][0]:
+            raise ValueError('supervisor configuration differs from the continuation contract revision')
         response=self.consumer.ensure_opinion_consumption(intent,spec,self.evidence(spec)['critic_review'])
         if response is None:
             raise RuntimeError('original successor invocation requires reconciliation')
         return response['consumer_session']
+
+    def lookup_session(self, intent):
+        response = self.consumer.lookup_opinion_consumption(intent, self.spec())
+        return response['consumer_session'] if response is not None else None
 
     def registered_intent(self):
         path = self.folder/'source.json'
