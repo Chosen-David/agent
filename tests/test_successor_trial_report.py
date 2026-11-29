@@ -22,6 +22,16 @@ class SuccessorTrialReportTests(unittest.TestCase):
         self.assertIn('5.66%', section)
         self.assertEqual(section.count('/answer.json'), 6)
 
+    def test_changed_answer_and_partial_grading_are_rejected(self):
+        record = self.records[0]
+        original = record.read_text()
+        for field, reason in [('reply', 'native receipt'), ('tests', 'grading')]:
+            sample = json.loads(original)
+            sample[field].pop('gain')
+            record.write_text(json.dumps(sample))
+            with self.assertRaisesRegex(ValueError, reason):
+                successor_trials(self.root)
+
     def test_missing_receipt_rejects_partial_estimate(self):
         self.records[-1].unlink()
         with self.assertRaisesRegex(ValueError, 'inventory'):

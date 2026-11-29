@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from agent_runtime.mission_experiments import registry_view
 from agent_runtime.mission_state import MissionGraph
+from agent_runtime.plan_review import sha
 from agent_runtime.mission_intake import request_status
 from agent_runtime.mission_views import compile_packet, read_view_snapshot
 from scripts.report_context_recovery import collect
@@ -48,6 +49,11 @@ def successor_trials(trials):
         usage = receipt['usage']['total']
         counts.setdefault(revision, []).append(usage['inputTokens'])
         checks = sample['tests']
+        if receipt['response_sha256'] != sha(sample['reply']):
+            raise ValueError('successor answer differs from native receipt')
+        if checks.keys() != {'action', 'revision', 'baselines', 'gain'} or any(
+                type(value) is not bool for value in checks.values()):
+            raise ValueError('incomplete or invalid successor grading record')
         href = '../../agent_doc/results/mission-context-v5-pilot/successor-contract-ablation/' + record.parent.name + '/answer.json'
         rows.append(f"<tr><td><a href='{escape(href)}'>{escape(record.parent.name)}</a></td>"
                     f"<td>{usage['inputTokens']:,}</td><td>{usage['cachedInputTokens']:,}</td>"
